@@ -1,7 +1,14 @@
 import { describe, it, expect, beforeEach, vi, afterEach } from 'vitest';
 import { indexedDB, IDBKeyRange } from 'fake-indexeddb';
 import Dexie from 'dexie';
-import type { LocalProduct, LocalCustomer, CreateTransactionInput, PublicReceiptData } from '@koncoku/shared';
+import type {
+  LocalProduct,
+  LocalCustomer,
+  LocalDiscount,
+  ExpenseEntity,
+  CreateTransactionInput,
+  PublicReceiptData,
+} from '@koncoku/shared';
 import { KoncokuLocalDB } from '../src/db/localDb';
 import { PosRepository } from '../src/services/posRepository';
 
@@ -359,6 +366,216 @@ describe('Stage 3 — PosRepository & Zero-Latency Dexie Operations', () => {
       expect(savedCustomer).toBeDefined();
       expect(savedCustomer?.name).toBe('Andi Wijaya');
       expect(savedCustomer?.visit_count).toBe(1);
+    });
+
+    it('updates local Dexie product immediately when cashier toggles shift availability', async () => {
+      const targetId = '01931000-0000-7000-8000-000000000001'; // Espresso (is_available: 1)
+      const updatedFromServer: LocalProduct = {
+        id: targetId,
+        sku: 'COF-ESPR-01',
+        name: 'Espresso Single Shot',
+        category: 'COFFEE',
+        inventory_type: 'AVAILABILITY_ONLY',
+        sell_price: 15000,
+        stock_qty: 0,
+        unit: 'cup',
+        is_available: 0,
+        image_url: null,
+        version: 2,
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        json: async () => ({ product: updatedFromServer }),
+      });
+
+      const result = await repo.updateShiftProductAvailability(targetId, { is_available: 0 });
+      expect(result.is_available).toBe(0);
+
+      const localAfter = await db.products.get(targetId);
+      expect(localAfter?.is_available).toBe(0);
+      expect(localAfter?.version).toBe(2);
+    });
+  });
+
+  describe('5. Stage 9 — Discounts Sync, Membership Cache, Offline Stacked Receipt, & Expenses', () => {
+    it('syncs discounts table in 200 catalog sync and filters active promos locally with 0 HTTP calls', async () => {
+      const now = Date.now();
+      const discountsPayload: LocalDiscount[] = [
+        {
+          id: '01931000-0000-7000-8000-000000000801',
+          name: 'Latte 20%',
+          scope: 'PRODUCT',
+          product_id: '01931000-0000-7000-8000-000000000002',
+          discount_type: 'PERCENTAGE',
+          discount_value: 20,
+          start_at: now - 60_000,
+          end_at: now + 3_600_000,
+          is_active: 1,
+        },
+        {
+          id: '01931000-0000-7000-8000-000000000802',
+          name: 'Promo Expired',
+          scope: 'CART',
+          product_id: null,
+          discount_type: 'FIXED',
+          discount_value: 5000,
+          start_at: now - 7_200_000,
+          end_at: now - 60_000,
+          is_active: 1,
+        },
+        {
+          id: '01931000-0000-7000-8000-000000000803',
+          name: 'Promo Nonaktif',
+          scope: 'CART',
+          product_id: null,
+          discount_type: 'FIXED',
+          discount_value: 5000,
+          start_at: now - 60_000,
+          end_at: now + 3_600_000,
+          is_active: 0,
+        },
+      ];
+
+      mockFetch.mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        json: async () => ({
+          version: 5,
+          products: sampleProducts,
+          discounts: discountsPayload,
+          customers: [],
+        }),
+      });
+
+      const syncRes = await repo.syncCatalogIfNeeded();
+      expect(syncRes.updated).toBe(true);
+      expect(syncRes.version).toBe(5);
+      expect(await db.discounts.count()).toBe(3);
+
+      mockFetch.mockClear();
+      const active = await repo.getActiveDiscountsLocal(now);
+      expect(active).toHaveLength(1);
+      expect(active[0]?.id).toBe('01931000-0000-7000-8000-000000000801');
+      expect(mockFetch).toHaveBeenCalledTimes(0);
+    });
+
+    it('submits createExpense and fetches getExpenses against /api/expenses', async () => {
+      const sampleExpense: ExpenseEntity = {
+        id: '01931000-0000-7000-8000-000000000901',
+        idempotency_key: '01931000-0000-7000-8000-000000000902',
+        created_by: '01931000-0000-7000-8000-000000000001',
+        created_by_name_snapshot: 'Kasir Utama',
+        description: 'Beli Es Batu 2 Kantong',
+        category: 'SUPPLIES',
+        amount: 20000,
+        payment_method: 'CASH',
+        created_at: Date.now(),
+      };
+
+      mockFetch.mockResolvedValueOnce({
+        status: 201,
+        ok: true,
+        json: async () => ({ expense: sampleExpense }),
+      });
+
+      const created = await repo.createExpense({
+        idempotency_key: sampleExpense.idempotency_key,
+        description: sampleExpense.description,
+        category: 'SUPPLIES',
+        amount: 20000,
+        payment_method: 'CASH',
+      });
+      expect(created.id).toBe(sampleExpense.id);
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://pos.test.local/api/expenses',
+        expect.objectContaining({ method: 'POST' })
+      );
+
+      mockFetch.mockResolvedValueOnce({
+        status: 200,
+        ok: true,
+        json: async () => ({
+          period: { from: 1000, to: 2000 },
+          total_amount: 20000,
+          expenses: [sampleExpense],
+        }),
+      });
+
+      const listed = await repo.getExpenses(1000, 2000);
+      expect(listed.total_amount).toBe(20000);
+      expect(listed.expenses).toHaveLength(1);
+      expect(mockFetch).toHaveBeenLastCalledWith(
+        'https://pos.test.local/api/expenses?from=1000&to=2000',
+        expect.any(Object)
+      );
+    });
+
+    it('computes offline receipt with stacked discounts, custom item, and persists membership_type', async () => {
+      const now = Date.now();
+      await db.discounts.bulkPut([
+        {
+          id: '01931000-0000-7000-8000-000000000811',
+          name: 'Latte 2.000',
+          scope: 'PRODUCT',
+          product_id: '01931000-0000-7000-8000-000000000002', // Cafe Latte 22.000 -> 20.000
+          discount_type: 'FIXED',
+          discount_value: 2000,
+          start_at: now - 60_000,
+          end_at: now + 3_600_000,
+          is_active: 1,
+        },
+        {
+          id: '01931000-0000-7000-8000-000000000812',
+          name: 'Nota 10%',
+          scope: 'CART',
+          product_id: null,
+          discount_type: 'PERCENTAGE',
+          discount_value: 10,
+          start_at: now - 60_000,
+          end_at: now + 3_600_000,
+          is_active: 1,
+        },
+      ]);
+
+      mockFetch.mockRejectedValueOnce(new TypeError('Failed to fetch'));
+
+      const payload: CreateTransactionInput = {
+        idempotency_key: '01931000-0000-7000-8000-000000000899',
+        order_type: 'TAKEAWAY',
+        payment_method: 'QRIS',
+        payment_reference: '4829',
+        customer: {
+          name: 'Kedai Mitra',
+          phone: '081234567890',
+          membership_type: 'KOMPENI',
+        },
+        items: [
+          {
+            product_id: '01931000-0000-7000-8000-000000000002',
+            qty: 1,
+          },
+          {
+            is_custom_item: true,
+            custom_name: 'Kopi Susu Custom',
+            custom_price: 20000,
+            qty: 1,
+          },
+        ],
+      };
+
+      const receipt = await repo.submitCheckout(payload);
+      // Gross = 22.000 + 20.000 = 42.000; item disc = 2.000 -> 40.000; cart disc 10% = 4.000 -> 36.000
+      expect(receipt.order_type).toBe('TAKEAWAY');
+      expect(receipt.subtotal_before_discount).toBe(42000);
+      expect(receipt.discount_amount).toBe(6000);
+      expect(receipt.total_amount).toBe(36000);
+      expect(receipt.customer_membership_snapshot).toBe('KOMPENI');
+      expect(receipt.items[1]?.is_custom_item).toBe(1);
+
+      const savedCust = await db.customers.where('phone').equals('6281234567890').first();
+      expect(savedCust?.membership_type).toBe('KOMPENI');
     });
   });
 });

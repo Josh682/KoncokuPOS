@@ -1,0 +1,224 @@
+import { describe, it, expect, beforeEach } from 'vitest';
+import React from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import type { LocalDiscount, LocalProduct, PublicReceiptData } from '@koncoku/shared';
+import { useCartStore } from '../src/stores/cartStore';
+import { ProductCard } from '../src/components/pos/ProductCard';
+import { ProductCustomizeModal } from '../src/components/pos/ProductCustomizeModal';
+import { CustomMenuModal } from '../src/components/pos/CustomMenuModal';
+import { ExpenseModal } from '../src/components/pos/ExpenseModal';
+import { ActiveCartPanel } from '../src/components/pos/ActiveCartPanel';
+import { PosPage } from '../src/pages/PosPage';
+import { SuccessReceiptModal } from '../src/components/pos/SuccessReceiptModal';
+import { PublicReceiptPage } from '../src/pages/PublicReceiptPage';
+
+describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Order Type, Membership, QRIS 4-Digit)', () => {
+  const latte: LocalProduct = {
+    id: '01931000-0000-7000-8000-000000000002',
+    sku: 'COF-LATTE-01',
+    name: 'Cafe Latte',
+    category: 'COFFEE',
+    inventory_type: 'AVAILABILITY_ONLY',
+    sell_price: 25000,
+    stock_qty: 0,
+    unit: 'cup',
+    is_available: 1,
+    image_url: null,
+    version: 1,
+  };
+
+  const now = Date.now();
+  const activeLattePromo: LocalDiscount = {
+    id: '01931000-0000-7000-8000-000000000701',
+    name: 'Latte 20% Off',
+    scope: 'PRODUCT',
+    product_id: latte.id,
+    discount_type: 'PERCENTAGE',
+    discount_value: 20,
+    start_at: now - 60_000,
+    end_at: now + 3_600_000,
+    is_active: 1,
+  };
+
+  const activeCartPromo: LocalDiscount = {
+    id: '01931000-0000-7000-8000-000000000702',
+    name: 'Diskon Nota 2.000',
+    scope: 'CART',
+    product_id: null,
+    discount_type: 'FIXED',
+    discount_value: 2000,
+    start_at: now - 60_000,
+    end_at: now + 3_600_000,
+    is_active: 1,
+  };
+
+  beforeEach(() => {
+    useCartStore.getState().setDiscounts([]);
+    useCartStore.getState().clearCart();
+    useCartStore.getState().resetCheckout();
+  });
+
+  it('renders promo badge and crossed-out original price on ProductCard & ProductCustomizeModal', () => {
+    useCartStore.getState().setDiscounts([activeLattePromo]);
+    const discounts = useCartStore.getState().activeDiscounts;
+
+    const cardHtml = renderToStaticMarkup(
+      <ProductCard product={latte} discountsOverride={discounts} />
+    );
+    expect(cardHtml).toContain(`data-testid="discount-badge-${latte.id}"`);
+    expect(cardHtml).toContain('PROMO -20%');
+    expect(cardHtml).toContain(`data-testid="original-price-${latte.id}"`);
+    expect(cardHtml).toContain('Rp 25.000');
+    expect(cardHtml).toContain(`data-testid="discounted-price-${latte.id}"`);
+    expect(cardHtml).toContain('Rp 20.000');
+
+    const modalHtml = renderToStaticMarkup(
+      <ProductCustomizeModal
+        product={latte}
+        isOpen={true}
+        onClose={() => {}}
+        onConfirm={() => {}}
+        discountsOverride={discounts}
+      />
+    );
+    expect(modalHtml).toContain('line-through');
+    expect(modalHtml).toContain('Rp 25.000');
+    expect(modalHtml).toContain('Rp 20.000');
+  });
+
+  it('renders CustomMenuModal with native <dialog>, closed null behavior, and 1-cart disclaimer', () => {
+    expect(
+      renderToStaticMarkup(
+        <CustomMenuModal isOpen={false} onClose={() => {}} onAddCustomItem={() => true} />
+      )
+    ).toBe('');
+
+    const html = renderToStaticMarkup(
+      <CustomMenuModal isOpen={true} onClose={() => {}} onAddCustomItem={() => true} />
+    );
+    expect(html).toContain('<dialog');
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain('aria-modal');
+    expect(html).not.toContain('aria-required');
+    expect(html).toContain('Tambah Menu Custom');
+    expect(html).toContain('1 keranjang aktif');
+  });
+
+  it('renders ExpenseModal with native <dialog>, closed null behavior, aria-pressed selectors, and Belanja Hari Ini list', () => {
+    expect(
+      renderToStaticMarkup(<ExpenseModal isOpen={false} onClose={() => {}} />)
+    ).toBe('');
+
+    const html = renderToStaticMarkup(<ExpenseModal isOpen={true} onClose={() => {}} />);
+    expect(html).toContain('<dialog');
+    expect(html).not.toContain('role="dialog"');
+    expect(html).not.toContain('aria-modal');
+    expect(html).not.toContain('aria-required');
+    expect(html).toContain('Belanja / Pengeluaran Mendadak');
+    expect(html).toContain('aria-pressed="true"');
+    expect(html).toContain('Belanja Hari Ini');
+    expect(html).toContain('Simpan Pengeluaran');
+  });
+
+  it('renders ActiveCartPanel with OrderType/Membership toggles, CUSTOM badge, stacked discounts, and mandatory 4-digit QRIS input', () => {
+    useCartStore.getState().setDiscounts([activeLattePromo, activeCartPromo]);
+    useCartStore.getState().addItem(latte); // 25.000 -> 20.000
+    useCartStore.getState().addCustomItem('Kopi Susu Request', 18000, 1);
+    useCartStore.getState().setPaymentMethod('QRIS');
+
+    const html = renderToStaticMarkup(<ActiveCartPanel ssrSnapshot={useCartStore.getState()} />);
+    expect(html).toContain('data-testid="order-type-DINE_IN"');
+    expect(html).toContain('data-testid="order-type-TAKEAWAY"');
+    expect(html).toContain('data-testid="membership-KONCO"');
+    expect(html).toContain('data-testid="membership-KOMPENI"');
+    expect(html).toContain('CUSTOM');
+    expect(html).toContain('Kopi Susu Request');
+    expect(html).toContain('data-testid="cart-discount-summary"');
+    expect(html).toContain('Diskon Menu');
+    expect(html).toContain('Diskon Keranjang');
+    // 20.000 + 18.000 - 2.000 = 36.000
+    expect(html).toContain('Rp 36.000');
+
+    // Mandatory 4-digit numeric QRIS input without aria-required
+    expect(html).toContain('data-testid="qris-ref-input"');
+    expect(html).toContain('inputMode="numeric"');
+    expect(html).toContain('maxLength="4"');
+    expect(html).toContain('required=""');
+    expect(html).not.toContain('aria-required');
+  });
+
+  it('renders Menu Custom & Belanja Mendadak buttons in PosPage header', () => {
+    const html = renderToStaticMarkup(<PosPage />);
+    expect(html).toContain('data-testid="open-custom-menu-button"');
+    expect(html).toContain('Menu Custom');
+    expect(html).toContain('data-testid="open-expense-modal-button"');
+    expect(html).toContain('Belanja Mendadak');
+  });
+
+  it('renders order_type, membership, CUSTOM item, and discount breakdown on SuccessReceiptModal & PublicReceiptPage', () => {
+    const v2Receipt: PublicReceiptData = {
+      invoice_number: 'KCK-261115-0010',
+      created_at: Date.now(),
+      status: 'COMPLETED',
+      order_type: 'TAKEAWAY',
+      payment_method: 'QRIS',
+      payment_reference: '4829',
+      subtotal_before_discount: 43000,
+      discount_amount: 7000,
+      total_amount: 36000,
+      customer_name_snapshot: 'Kedai Mitra',
+      customer_phone_snapshot: '628123456789',
+      customer_membership_snapshot: 'KOMPENI',
+      cashier_name: 'Kasir Shift',
+      items: [
+        {
+          product_id: latte.id,
+          product_name_snapshot: 'Cafe Latte',
+          category_snapshot: 'COFFEE',
+          qty: 1,
+          base_price_snapshot: 25000,
+          discount_amount_snapshot: 5000,
+          sell_price_snapshot: 20000,
+          subtotal: 20000,
+        },
+        {
+          product_id: null,
+          sku_snapshot: 'CUSTOM',
+          is_custom_item: 1,
+          product_name_snapshot: 'Espresso Custom Mix',
+          category_snapshot: 'CUSTOM',
+          qty: 1,
+          base_price_snapshot: 18000,
+          discount_amount_snapshot: 0,
+          sell_price_snapshot: 18000,
+          subtotal: 18000,
+        },
+      ],
+    };
+
+    const modalHtml = renderToStaticMarkup(
+      <SuccessReceiptModal
+        receipt={v2Receipt}
+        onClose={() => {}}
+        onStartNewOrder={() => {}}
+      />
+    );
+    expect(modalHtml).toContain('Takeaway');
+    expect(modalHtml).toContain('KOMPENI');
+    expect(modalHtml).toContain('CUSTOM');
+    expect(modalHtml).toContain('Subtotal Awal');
+    expect(modalHtml).toContain('Total Diskon');
+    expect(modalHtml).toContain('-Rp 7.000');
+
+    const publicHtml = renderToStaticMarkup(
+      <PublicReceiptPage
+        invoiceNumber="KCK-261115-0010"
+        initialReceipt={v2Receipt}
+      />
+    );
+    expect(publicHtml).toContain('Takeaway');
+    expect(publicHtml).toContain('KOMPENI');
+    expect(publicHtml).toContain('CUSTOM');
+    expect(publicHtml).toContain('-Rp 7.000');
+  });
+});

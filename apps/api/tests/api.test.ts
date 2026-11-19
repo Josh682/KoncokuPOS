@@ -38,12 +38,12 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
     return app.fetch(req, env, executionCtx);
   };
 
-  describe('1. Fast PIN Authentication (POST /api/auth/login)', () => {
-    it('successfully logs in cashier with 6-digit PIN and returns HMAC JWT with CASHIER role', async () => {
+  describe('1. Username/Password Authentication (POST /api/auth/login)', () => {
+    it('successfully logs in cashier with username + 4-digit password and returns JWT with CASHIER role', async () => {
       const res = await request('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '111111' }),
+        body: JSON.stringify({ username: 'kasir', password: '1234' }),
       });
 
       expect(res.status).toBe(200);
@@ -51,29 +51,31 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
       expect(data.token).toBeDefined();
       expect(typeof data.token).toBe('string');
       expect(data.user).toBeDefined();
+      expect(data.user.username).toBe('kasir');
       expect(data.user.role).toBe('CASHIER');
       expect(data.user.name).toBe('Kasir Utama');
     });
 
-    it('successfully logs in owner with 6-digit PIN and returns HMAC JWT with OWNER role', async () => {
+    it('successfully logs in owner with username + password and returns JWT with OWNER role', async () => {
       const res = await request('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '123456' }),
+        body: JSON.stringify({ username: 'owner', password: 'owner123' }),
       });
 
       expect(res.status).toBe(200);
       const data = await res.json() as any;
       expect(data.token).toBeDefined();
+      expect(data.user.username).toBe('owner');
       expect(data.user.role).toBe('OWNER');
       expect(data.user.name).toBe('Owner Koncoku');
     });
 
-    it('rejects invalid PIN with 401 UNAUTHORIZED', async () => {
+    it('rejects invalid credentials with 401 UNAUTHORIZED', async () => {
       const res = await request('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '999999' }),
+        body: JSON.stringify({ username: 'kasir', password: '9999' }),
       });
 
       expect(res.status).toBe(401);
@@ -81,11 +83,11 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
       expect(data.error.code).toBe('UNAUTHORIZED');
     });
 
-    it('rejects malformed PIN (less than 6 digits) with 400 VALIDATION_ERROR', async () => {
+    it('rejects malformed password (< 4 chars) with 400 VALIDATION_ERROR', async () => {
       const res = await request('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '123' }),
+        body: JSON.stringify({ username: 'kasir', password: '123' }),
       });
 
       expect(res.status).toBe(400);
@@ -233,6 +235,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
         body: JSON.stringify({
           idempotency_key: generateUUIDv7(),
           payment_method: 'QRIS',
+          payment_reference: '1234',
           items: [{ product_id: acehBeansId, qty: 50 }], // Stock is only 15
         }),
       });
@@ -265,6 +268,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
         body: JSON.stringify({
           idempotency_key: generateUUIDv7(),
           payment_method: 'QRIS',
+          payment_reference: '1234',
           items: [{ product_id: espressoId, qty: 1 }],
         }),
       });
@@ -340,6 +344,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
         body: JSON.stringify({
           idempotency_key: generateUUIDv7(),
           payment_method: 'QRIS',
+          payment_reference: '1234',
           customer: {
             phone: phoneInput,
             name: 'Andi Perkasa',
@@ -398,6 +403,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
         body: JSON.stringify({
           idempotency_key: generateUUIDv7(),
           payment_method: 'QRIS',
+          payment_reference: '1234',
           items: [{ product_id: latteId, qty: 1 }],
         }),
       });
@@ -460,6 +466,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
         body: JSON.stringify({
           idempotency_key: generateUUIDv7(),
           payment_method: 'QRIS',
+          payment_reference: '1234',
           items: [
             { product_id: espressoId, qty: 2 },   // sell: 36000, cost: 10000
             { product_id: acehBeansId, qty: 1 },  // sell: 95000, cost: 55000
@@ -483,7 +490,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
       const cashierLogin = await request('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '111111' }),
+        body: JSON.stringify({ username: 'kasir', password: '1234' }),
       });
       const cashierData = await cashierLogin.json() as any;
       const cashierToken = cashierData.token;
@@ -492,7 +499,7 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
       const ownerLogin = await request('/api/auth/login', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ pin: '123456' }),
+        body: JSON.stringify({ username: 'owner', password: 'owner123' }),
       });
       const ownerData = await ownerLogin.json() as any;
       const ownerToken = ownerData.token;

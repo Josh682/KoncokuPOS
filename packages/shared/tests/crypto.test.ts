@@ -2,13 +2,43 @@ import { describe, it, expect } from 'vitest';
 import {
   sha256Hex,
   hashPin,
+  hashPassword,
+  verifyPassword,
+  PASSWORD_HASH_ITERATIONS,
   hashOtp,
   hashToken,
   generateSecureToken,
   generateOtp6,
 } from '../src/crypto';
 
-describe('Web Crypto SHA-256 Helpers', () => {
+describe('Web Crypto SHA-256 & PBKDF2 Helpers', () => {
+  it('hashes and verifies password with PBKDF2-SHA256 and unique salts', async () => {
+    const hash1 = await hashPassword('owner123');
+    const hash2 = await hashPassword('owner123');
+
+    expect(hash1).toMatch(new RegExp(`^pbkdf2_sha256\\$${PASSWORD_HASH_ITERATIONS}\\$[0-9a-f]{32}\\$[0-9a-f]{64}$`));
+    expect(hash1).not.toBe(hash2); // unique random salt per hash
+
+    expect(await verifyPassword('owner123', hash1)).toBe(true);
+    expect(await verifyPassword('owner123', hash2)).toBe(true);
+    expect(await verifyPassword('wrongpass', hash1)).toBe(false);
+
+    // Malformed / empty hash returns false safely
+    expect(await verifyPassword('owner123', '')).toBe(false);
+    expect(await verifyPassword('owner123', 'invalid$format')).toBe(false);
+    expect(await verifyPassword('owner123', 'sha256$10000$abc$def')).toBe(false);
+  });
+
+  it('matches deterministic seed hashes for owner123 and 1234', async () => {
+    const ownerSeedHash =
+      'pbkdf2_sha256$10000$0123456789abcdef0123456789abcdef$c14a49faa856e49477067724577c7e5348fd9cfccf645bddde7248c50aa2d57e';
+    const kasirSeedHash =
+      'pbkdf2_sha256$10000$fedcba9876543210fedcba9876543210$e5e87f116e44ff738ec7d9c096788c51abd42755327bdd66943c19e96d0f5ef3';
+
+    expect(await verifyPassword('owner123', ownerSeedHash)).toBe(true);
+    expect(await verifyPassword('1234', kasirSeedHash)).toBe(true);
+    expect(await verifyPassword('1111', kasirSeedHash)).toBe(false);
+  });
   it('computes correct SHA-256 hex string for empty string and known inputs', async () => {
     // NIST test vector for empty string
     const emptyHash = await sha256Hex('');

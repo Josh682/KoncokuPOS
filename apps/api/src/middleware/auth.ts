@@ -5,19 +5,27 @@ import type { AuthUser, AppContext } from '../types';
 import { errorResponse } from '../utils/errors';
 
 export const DEFAULT_JWT_SECRET = 'koncoku_dev_jwt_secret_key_2026';
+export const CASHIER_TOKEN_TTL_SECONDS = 12 * 3600; // 12 jam
+export const OWNER_TOKEN_TTL_SECONDS = 7 * 24 * 3600; // 7 hari
+
+export function computeTokenExpiresInSeconds(role: UserRole): number {
+  return role === 'CASHIER' ? CASHIER_TOKEN_TTL_SECONDS : OWNER_TOKEN_TTL_SECONDS;
+}
 
 export async function createAuthToken(
   user: AuthUser,
   secret: string = DEFAULT_JWT_SECRET,
-  expiresInSeconds = 7 * 24 * 3600
+  expiresInSeconds?: number
 ): Promise<string> {
+  const ttl = expiresInSeconds ?? computeTokenExpiresInSeconds(user.role);
   const now = Math.floor(Date.now() / 1000);
   const payload = {
     sub: user.id,
+    username: user.username || '',
     name: user.name,
     role: user.role,
     iat: now,
-    exp: now + expiresInSeconds,
+    exp: now + ttl,
   };
   return sign(payload, secret, 'HS256');
 }
@@ -31,6 +39,7 @@ export function requireAuth() {
       if (c.env.ALLOW_ANONYMOUS_CHECKOUT_FOR_TEST === 'true') {
         c.set('user', {
           id: '01931000-0000-7000-8000-000000000002',
+          username: 'kasir',
           name: 'Kasir Utama',
           role: 'CASHIER',
         });
@@ -50,6 +59,7 @@ export function requireAuth() {
     try {
       const payload = (await verify(token, secret, 'HS256')) as unknown as {
         sub: string;
+        username?: string;
         name: string;
         role: UserRole;
       };
@@ -60,6 +70,7 @@ export function requireAuth() {
 
       c.set('user', {
         id: payload.sub,
+        username: payload.username || '',
         name: payload.name || '',
         role: payload.role,
       });

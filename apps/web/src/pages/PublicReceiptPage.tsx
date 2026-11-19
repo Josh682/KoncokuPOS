@@ -166,11 +166,33 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
             </span>
           </div>
 
+          {receipt.order_type && (
+            <div className="flex justify-between">
+              <span>Tipe Pesanan:</span>
+              <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-bold text-stone-800">
+                {receipt.order_type === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
+              </span>
+            </div>
+          )}
+
           {receipt.customer_name_snapshot && (
             <div className="flex justify-between">
               <span>Pelanggan:</span>
-              <span className="font-medium text-stone-900">
-                {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
+              <span className="font-medium text-stone-900 flex items-center gap-1.5">
+                <span>
+                  {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
+                </span>
+                {receipt.customer_membership_snapshot && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                      receipt.customer_membership_snapshot === 'KOMPENI'
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {receipt.customer_membership_snapshot}
+                  </span>
+                )}
               </span>
             </div>
           )}
@@ -191,22 +213,75 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
           </div>
 
           <div className="space-y-2">
-            {receipt.items.map((item, idx) => (
-              <div key={idx} className="flex justify-between text-xs text-stone-800">
-                <div>
-                  <div className="font-medium">{item.product_name_snapshot}</div>
-                  <div className="text-[11px] text-stone-600">
-                    {item.qty} x {formatRupiah(item.sell_price_snapshot)}
+            {receipt.items.map((item, idx) => {
+              const isCustom = item.is_custom_item === 1 || item.sku_snapshot === 'CUSTOM';
+              const hasItemDiscount = (item.discount_amount_snapshot ?? 0) > 0;
+              const grossItemTotal =
+                item.base_price_snapshot !== undefined
+                  ? Math.round(item.base_price_snapshot * item.qty)
+                  : item.subtotal + (item.discount_amount_snapshot ?? 0);
+
+              return (
+                <div key={idx} className="flex justify-between text-xs text-stone-800">
+                  <div>
+                    <div className="font-medium flex items-center gap-1">
+                      {isCustom && (
+                        <span className="rounded bg-amber-600 px-1 py-0.5 text-[9px] font-black text-white">
+                          CUSTOM
+                        </span>
+                      )}
+                      <span>{item.product_name_snapshot}</span>
+                    </div>
+                    <div className="text-[11px] text-stone-600">
+                      {item.qty} x{' '}
+                      {hasItemDiscount && item.base_price_snapshot !== undefined ? (
+                        <>
+                          <span className="mr-1 text-stone-400 line-through">
+                            {formatRupiah(item.base_price_snapshot)}
+                          </span>
+                          <span className="font-semibold text-rose-700">
+                            {formatRupiah(item.sell_price_snapshot)}
+                          </span>
+                        </>
+                      ) : (
+                        formatRupiah(item.sell_price_snapshot)
+                      )}
+                    </div>
+                  </div>
+                  <div className="text-right">
+                    {hasItemDiscount && (
+                      <div className="text-[10px] text-stone-400 line-through">
+                        {formatRupiah(grossItemTotal)}
+                      </div>
+                    )}
+                    <div className="font-bold">{formatRupiah(item.subtotal)}</div>
                   </div>
                 </div>
-                <div className="font-bold">{formatRupiah(item.subtotal)}</div>
-              </div>
-            ))}
+              );
+            })}
           </div>
         </div>
 
         {/* Financial Summary */}
         <div className="py-3 border-b border-dashed border-stone-200 space-y-1.5 text-xs">
+          {(receipt.discount_amount ?? 0) > 0 && (
+            <>
+              <div className="flex justify-between text-stone-600">
+                <span>Subtotal Awal</span>
+                <span>
+                  {formatRupiah(
+                    receipt.subtotal_before_discount ??
+                      receipt.total_amount + (receipt.discount_amount ?? 0)
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between font-semibold text-rose-700">
+                <span>Total Diskon</span>
+                <span>-{formatRupiah(receipt.discount_amount ?? 0)}</span>
+              </div>
+            </>
+          )}
+
           <div className="flex justify-between font-black text-stone-900 text-sm">
             <span>Total Tagihan</span>
             <span>{formatRupiah(receipt.total_amount)}</span>

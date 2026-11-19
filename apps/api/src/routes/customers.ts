@@ -13,7 +13,7 @@ customersRouter.get('/search', async (c) => {
 
   const results = await c.env.DB
     .prepare(
-      `SELECT id, phone, name, visit_count, last_visit_at
+      `SELECT id, phone, name, membership_type, visit_count, last_visit_at
        FROM customers
        WHERE phone LIKE '%' || ? || '%' OR name LIKE '%' || ? || '%'
        ORDER BY last_visit_at DESC

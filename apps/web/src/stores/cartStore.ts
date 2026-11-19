@@ -9,40 +9,65 @@
  * - UUIDv7 Idempotency Key Lifecycle (preserved across retries, rotated only on clear/complete)
  * - Hybrid inventory stock validation (TRACKED_STOCK capped at stock_qty)
  * - Integer currency calculations
+ * - Stacked discounts (PRODUCT first, then CART)
  */
 
 import { create } from 'zustand';
 import {
   generateUUIDv7,
   normalizeIndonesianPhone,
+  formatCustomizationNotes,
+  QrisReferenceSchema,
+  resolveBestProductDiscount,
+  resolveBestCartDiscount,
   type LocalProduct,
+  type LocalDiscount,
+  type CartDiscountResolution,
+  type OrderType,
+  type MembershipType,
   type PaymentMethod,
   type PublicReceiptData,
   type CreateTransactionInput,
+  type ItemCustomization,
 } from '@koncoku/shared';
 import { posRepository, type IPosRepository } from '../services/posRepository';
 
 export interface CartItem {
+  id: string; // Unique cart item UUID (or 'custom:<uuid>' for 1-cart custom items)
   product: LocalProduct;
   qty: number;
-  subtotal: number; // Integer Rupiah
+  baseUnitPrice: number; // Base sell_price before product discount (Integer Rupiah)
+  unitDiscount: number; // Per-unit product discount (Integer Rupiah)
+  effectiveUnitPrice: number; // Effective unit price after product discount (Integer Rupiah)
+  subtotal: number; // qty * effectiveUnitPrice (Integer Rupiah)
+  customization?: ItemCustomization;
+  notes?: string;
+  isCustom?: boolean;
+  customName?: string;
+  customPrice?: number;
 }
 
 export interface CartState {
   // Idempotency Key (UUIDv7)
   idempotencyKey: string;
 
-  // Active Draft Items
+  // Active Draft Items & Order Metadata
   items: CartItem[];
+  orderType: OrderType;
 
   // CRM Customer Data
   customerPhone: string;
   customerName: string;
+  customerMembership: MembershipType;
+
+  // Local Cached Discounts & Selected Cart Promo
+  activeDiscounts: LocalDiscount[];
+  selectedCartDiscountId: string | null;
 
   // Payment Options
   paymentMethod: PaymentMethod;
   cashReceived: number; // Integer Rupiah
-  paymentReference: string; // RRN (QRIS) or Sender Note (TRANSFER)
+  paymentReference: string; // Last 4 digits (QRIS) or Sender Note (TRANSFER)
 
   // Checkout Status & Modals
   isSubmitting: boolean;
@@ -51,20 +76,41 @@ export interface CartState {
   error: string | null;
 
   // Computed Helpers
+  getGrossSubtotal: () => number;
+  getItemDiscountsTotal: () => number;
+  getSubtotalAfterItemDiscount: () => number;
+  getCartDiscountResolution: () => CartDiscountResolution;
   getTotalAmount: () => number;
   getTotalItemsCount: () => number;
   getChangeAmount: () => number;
   isCashSufficient: () => boolean;
+  isQrisReferenceValid: () => boolean;
+  isPaymentValid: () => boolean;
   canCheckout: () => boolean;
 
   // Actions
-  addItem: (product: LocalProduct) => boolean;
-  removeItem: (productId: string) => void;
-  updateQty: (productId: string, delta: number) => boolean;
-  setQty: (productId: string, qty: number) => boolean;
+  addItem: (
+    product: LocalProduct,
+    customization?: ItemCustomization,
+    notes?: string,
+    qty?: number
+  ) => boolean;
+  addCustomItem: (name: string, price: number, qty?: number, notes?: string) => boolean;
+  removeItem: (itemIdOrProductId: string) => void;
+  updateQty: (itemIdOrProductId: string, delta: number) => boolean;
+  setQty: (itemIdOrProductId: string, qty: number) => boolean;
+  updateItemCustomization: (
+    itemId: string,
+    customization?: ItemCustomization,
+    notes?: string
+  ) => void;
 
+  setOrderType: (orderType: OrderType) => void;
   setCustomerPhone: (phone: string) => void;
   setCustomerName: (name: string) => void;
+  setCustomerMembership: (membership: MembershipType) => void;
+  setDiscounts: (discounts: LocalDiscount[]) => void;
+  setSelectedCartDiscountId: (discountId: string | null) => void;
   setPaymentMethod: (method: PaymentMethod) => void;
   setCashReceived: (amount: number) => void;
   setPaymentReference: (ref: string) => void;
@@ -76,12 +122,62 @@ export interface CartState {
   submitCheckout: (repo?: IPosRepository) => Promise<PublicReceiptData>;
 }
 
+function isSameCustomization(
+  a?: ItemCustomization,
+  b?: ItemCustomization,
+  notesA?: string,
+  notesB?: string
+): boolean {
+  const tempA = a?.temperature || null;
+  const tempB = b?.temperature || null;
+  const sugarA = a?.sugar_level || null;
+  const sugarB = b?.sugar_level || null;
+  const iceA = a?.ice_level || null;
+  const iceB = b?.ice_level || null;
+  const nA = (notesA || a?.notes || '').trim();
+  const nB = (notesB || b?.notes || '').trim();
+
+  return tempA === tempB && sugarA === sugarB && iceA === iceB && nA === nB;
+}
+
+function computeItemPricing(
+  product: LocalProduct,
+  qty: number,
+  activeDiscounts: readonly LocalDiscount[],
+  nowMs: number,
+  isCustom?: boolean,
+  customPrice?: number
+): Pick<CartItem, 'baseUnitPrice' | 'unitDiscount' | 'effectiveUnitPrice' | 'subtotal'> {
+  if (isCustom) {
+    const unit = Math.round(customPrice ?? product.sell_price);
+    return {
+      baseUnitPrice: unit,
+      unitDiscount: 0,
+      effectiveUnitPrice: unit,
+      subtotal: Math.round(qty * unit),
+    };
+  }
+
+  const baseUnitPrice = Math.round(product.sell_price);
+  const res = resolveBestProductDiscount(product.id, baseUnitPrice, activeDiscounts, nowMs);
+  return {
+    baseUnitPrice,
+    unitDiscount: res.unitDiscount,
+    effectiveUnitPrice: res.effectiveSellPrice,
+    subtotal: Math.round(qty * res.effectiveSellPrice),
+  };
+}
+
 export const useCartStore = create<CartState>((set, get) => ({
   // Initialize with UUIDv7
   idempotencyKey: generateUUIDv7(),
   items: [],
+  orderType: 'DINE_IN',
   customerPhone: '',
   customerName: '',
+  customerMembership: 'KONCO',
+  activeDiscounts: [],
+  selectedCartDiscountId: null,
   paymentMethod: 'CASH',
   cashReceived: 0,
   paymentReference: '',
@@ -90,8 +186,46 @@ export const useCartStore = create<CartState>((set, get) => ({
   lastReceipt: null,
   error: null,
 
-  getTotalAmount: () => {
+  getGrossSubtotal: () => {
+    return get().items.reduce((sum, item) => {
+      const unit = item.isCustom
+        ? Math.round(item.customPrice ?? item.product.sell_price)
+        : Math.round(item.baseUnitPrice ?? item.product.sell_price);
+      return sum + Math.round(item.qty * unit);
+    }, 0);
+  },
+
+  getItemDiscountsTotal: () => {
+    return get().items.reduce((sum, item) => {
+      if (item.isCustom) return sum;
+      return sum + Math.round(item.qty * (item.unitDiscount ?? 0));
+    }, 0);
+  },
+
+  getSubtotalAfterItemDiscount: () => {
     return get().items.reduce((sum, item) => sum + item.subtotal, 0);
+  },
+
+  getCartDiscountResolution: () => {
+    const { items, activeDiscounts, selectedCartDiscountId, getSubtotalAfterItemDiscount } = get();
+    const subtotalAfterItems = getSubtotalAfterItemDiscount();
+    if (items.length === 0 || subtotalAfterItems <= 0) {
+      return {
+        discount: null,
+        cartDiscount: 0,
+        totalAmount: subtotalAfterItems,
+      };
+    }
+    return resolveBestCartDiscount(
+      subtotalAfterItems,
+      activeDiscounts,
+      Date.now(),
+      selectedCartDiscountId
+    );
+  },
+
+  getTotalAmount: () => {
+    return get().getCartDiscountResolution().totalAmount;
   },
 
   getTotalItemsCount: () => {
@@ -111,18 +245,39 @@ export const useCartStore = create<CartState>((set, get) => ({
     return cashReceived >= getTotalAmount();
   },
 
+  isQrisReferenceValid: () => {
+    const { paymentMethod, paymentReference } = get();
+    if (paymentMethod !== 'QRIS') return true;
+    return QrisReferenceSchema.safeParse(paymentReference).success;
+  },
+
+  isPaymentValid: () => {
+    return get().isCashSufficient() && get().isQrisReferenceValid();
+  },
+
   canCheckout: () => {
-    const { items, isSubmitting, isCashSufficient } = get();
-    return items.length > 0 && !isSubmitting && isCashSufficient();
+    const { items, isSubmitting, isCashSufficient, isQrisReferenceValid, customerName } = get();
+    return (
+      items.length > 0 &&
+      customerName.trim().length > 0 &&
+      !isSubmitting &&
+      isCashSufficient() &&
+      isQrisReferenceValid()
+    );
   },
 
   /**
-   * Add Item to Cart
+   * Add Catalog Item to Cart
    * Validates stock constraints:
-   * - TRACKED_STOCK cannot exceed stock_qty
+   * - TRACKED_STOCK cannot exceed stock_qty across all variants
    * - Unavailable products (is_available === 0 or stock_qty <= 0) rejected
    */
-  addItem: (product: LocalProduct): boolean => {
+  addItem: (
+    product: LocalProduct,
+    customization?: ItemCustomization,
+    notes?: string,
+    qtyToAdd: number = 1
+  ): boolean => {
     // 1. Availability check
     if (product.is_available === 0) {
       set({ error: `Produk '${product.name}' sedang tidak tersedia` });
@@ -134,39 +289,58 @@ export const useCartStore = create<CartState>((set, get) => ({
       return false;
     }
 
-    const { items } = get();
-    const existingIndex = items.findIndex((item) => item.product.id === product.id);
+    const { items, activeDiscounts } = get();
+    const nowMs = Date.now();
 
-    if (existingIndex >= 0) {
-      const existing = items[existingIndex];
-      if (!existing) return false;
-      const nextQty = existing.qty + 1;
+    // Check tracked stock against total in-cart qty of this catalog product
+    if (product.inventory_type === 'TRACKED_STOCK') {
+      const currentTotalQty = items
+        .filter((i) => !i.isCustom && i.product.id === product.id)
+        .reduce((sum, i) => sum + i.qty, 0);
 
-      // 2. Tracked stock limit check
-      if (product.inventory_type === 'TRACKED_STOCK' && nextQty > product.stock_qty) {
+      if (currentTotalQty + qtyToAdd > product.stock_qty) {
         set({
           error: `Stok ${product.name} tidak mencukupi (Maksimal: ${product.stock_qty})`,
         });
         return false;
       }
+    }
+
+    // Find item with exact same customization (non-custom only)
+    const existingIndex = items.findIndex(
+      (item) =>
+        !item.isCustom &&
+        item.product.id === product.id &&
+        isSameCustomization(item.customization, customization, item.notes, notes)
+    );
+
+    if (existingIndex >= 0) {
+      const existing = items[existingIndex]!;
+      const nextQty = existing.qty + qtyToAdd;
+      const pricing = computeItemPricing(product, nextQty, activeDiscounts, nowMs);
 
       const updatedItems = [...items];
       updatedItems[existingIndex] = {
-        product: existing.product,
+        ...existing,
+        product,
         qty: nextQty,
-        subtotal: Math.round(nextQty * product.sell_price),
+        ...pricing,
       };
 
       set({ items: updatedItems, error: null });
       return true;
     } else {
-      // 3. New item to cart
+      const effectiveNotes = notes?.trim() || customization?.notes?.trim() || undefined;
+      const pricing = computeItemPricing(product, qtyToAdd, activeDiscounts, nowMs);
       const updatedItems: CartItem[] = [
         ...items,
         {
+          id: generateUUIDv7(),
           product,
-          qty: 1,
-          subtotal: Math.round(product.sell_price),
+          qty: qtyToAdd,
+          ...pricing,
+          customization,
+          notes: effectiveNotes,
         },
       ];
 
@@ -175,78 +349,198 @@ export const useCartStore = create<CartState>((set, get) => ({
     }
   },
 
-  removeItem: (productId: string) => {
-    const nextItems = get().items.filter((item) => item.product.id !== productId);
+  /**
+   * Add Ephemeral 1-Cart Custom Menu Item (not saved to Dexie/catalog)
+   */
+  addCustomItem: (name: string, price: number, qty: number = 1, notes?: string): boolean => {
+    const trimmedName = name.trim();
+    if (trimmedName.length === 0 || trimmedName.length > 100) {
+      set({ error: 'Nama menu custom wajib diisi (1–100 karakter)' });
+      return false;
+    }
+
+    const intPrice = Math.round(price);
+    if (!Number.isInteger(intPrice) || intPrice <= 0) {
+      set({ error: 'Harga menu custom wajib berupa bilangan bulat > Rp 0' });
+      return false;
+    }
+
+    const intQty = Math.round(qty);
+    if (!Number.isInteger(intQty) || intQty <= 0) {
+      set({ error: 'Jumlah menu custom minimal 1' });
+      return false;
+    }
+
+    const customId = `custom:${generateUUIDv7()}`;
+    const virtualProduct: LocalProduct = {
+      id: customId,
+      sku: 'CUSTOM',
+      name: trimmedName,
+      category: 'COFFEE',
+      sell_price: intPrice,
+      inventory_type: 'AVAILABILITY_ONLY',
+      stock_qty: 0,
+      unit: 'pcs',
+      is_available: 1,
+      image_url: null,
+      version: 0,
+    };
+
+    const trimmedNotes = notes?.trim() || undefined;
+    const subtotal = Math.round(intQty * intPrice);
+
+    const { items } = get();
+    const updatedItems: CartItem[] = [
+      ...items,
+      {
+        id: customId,
+        product: virtualProduct,
+        qty: intQty,
+        baseUnitPrice: intPrice,
+        unitDiscount: 0,
+        effectiveUnitPrice: intPrice,
+        subtotal,
+        notes: trimmedNotes,
+        isCustom: true,
+        customName: trimmedName,
+        customPrice: intPrice,
+      },
+    ];
+
+    set({ items: updatedItems, error: null });
+    return true;
+  },
+
+  removeItem: (itemIdOrProductId: string) => {
+    const { items } = get();
+    const hasItemWithId = items.some((item) => item.id === itemIdOrProductId);
+    const nextItems = items.filter((item) =>
+      hasItemWithId ? item.id !== itemIdOrProductId : item.product.id !== itemIdOrProductId
+    );
     set({ items: nextItems, error: null });
   },
 
-  updateQty: (productId: string, delta: number): boolean => {
-    const { items } = get();
-    const existingIndex = items.findIndex((item) => item.product.id === productId);
+  updateQty: (itemIdOrProductId: string, delta: number): boolean => {
+    const { items, activeDiscounts } = get();
+    let existingIndex = items.findIndex((item) => item.id === itemIdOrProductId);
+    if (existingIndex < 0) {
+      existingIndex = items.findIndex((item) => item.product.id === itemIdOrProductId);
+    }
     if (existingIndex < 0) return false;
 
-    const existing = items[existingIndex];
-    if (!existing) return false;
+    const existing = items[existingIndex]!;
     const nextQty = existing.qty + delta;
 
     if (nextQty <= 0) {
-      get().removeItem(productId);
+      get().removeItem(existing.id);
       return true;
     }
 
-    if (
-      existing.product.inventory_type === 'TRACKED_STOCK' &&
-      nextQty > existing.product.stock_qty
-    ) {
-      set({
-        error: `Stok ${existing.product.name} tidak mencukupi (Maksimal: ${existing.product.stock_qty})`,
-      });
-      return false;
+    if (!existing.isCustom && existing.product.inventory_type === 'TRACKED_STOCK') {
+      const currentTotalQty = items
+        .filter((i) => !i.isCustom && i.product.id === existing.product.id)
+        .reduce((sum, i) => sum + i.qty, 0);
+
+      if (currentTotalQty + delta > existing.product.stock_qty) {
+        set({
+          error: `Stok ${existing.product.name} tidak mencukupi (Maksimal: ${existing.product.stock_qty})`,
+        });
+        return false;
+      }
     }
+
+    const pricing = computeItemPricing(
+      existing.product,
+      nextQty,
+      activeDiscounts,
+      Date.now(),
+      existing.isCustom,
+      existing.customPrice
+    );
 
     const updatedItems = [...items];
     updatedItems[existingIndex] = {
-      product: existing.product,
+      ...existing,
       qty: nextQty,
-      subtotal: Math.round(nextQty * existing.product.sell_price),
+      ...pricing,
     };
 
     set({ items: updatedItems, error: null });
     return true;
   },
 
-  setQty: (productId: string, qty: number): boolean => {
+  setQty: (itemIdOrProductId: string, qty: number): boolean => {
     if (qty <= 0) {
-      get().removeItem(productId);
+      get().removeItem(itemIdOrProductId);
       return true;
     }
 
-    const { items } = get();
-    const existingIndex = items.findIndex((item) => item.product.id === productId);
+    const { items, activeDiscounts } = get();
+    let existingIndex = items.findIndex((item) => item.id === itemIdOrProductId);
+    if (existingIndex < 0) {
+      existingIndex = items.findIndex((item) => item.product.id === itemIdOrProductId);
+    }
     if (existingIndex < 0) return false;
 
-    const existing = items[existingIndex];
-    if (!existing) return false;
+    const existing = items[existingIndex]!;
 
-    if (
-      existing.product.inventory_type === 'TRACKED_STOCK' &&
-      qty > existing.product.stock_qty
-    ) {
-      set({
-        error: `Stok ${existing.product.name} tidak mencukupi (Maksimal: ${existing.product.stock_qty})`,
-      });
-      return false;
+    if (!existing.isCustom && existing.product.inventory_type === 'TRACKED_STOCK') {
+      const otherQty = items
+        .filter((i) => !i.isCustom && i.product.id === existing.product.id && i.id !== existing.id)
+        .reduce((sum, i) => sum + i.qty, 0);
+
+      if (otherQty + qty > existing.product.stock_qty) {
+        set({
+          error: `Stok ${existing.product.name} tidak mencukupi (Maksimal: ${existing.product.stock_qty})`,
+        });
+        return false;
+      }
     }
+
+    const pricing = computeItemPricing(
+      existing.product,
+      qty,
+      activeDiscounts,
+      Date.now(),
+      existing.isCustom,
+      existing.customPrice
+    );
 
     const updatedItems = [...items];
     updatedItems[existingIndex] = {
-      product: existing.product,
+      ...existing,
       qty,
-      subtotal: Math.round(qty * existing.product.sell_price),
+      ...pricing,
     };
 
     set({ items: updatedItems, error: null });
     return true;
+  },
+
+  updateItemCustomization: (
+    itemId: string,
+    customization?: ItemCustomization,
+    notes?: string
+  ) => {
+    const { items } = get();
+    const existingIndex = items.findIndex((item) => item.id === itemId || item.product.id === itemId);
+    if (existingIndex < 0) return;
+
+    const existing = items[existingIndex]!;
+    const effectiveNotes = notes?.trim() || customization?.notes?.trim() || undefined;
+
+    const updatedItems = [...items];
+    updatedItems[existingIndex] = {
+      ...existing,
+      customization,
+      notes: effectiveNotes,
+    };
+
+    set({ items: updatedItems, error: null });
+  },
+
+  setOrderType: (orderType: OrderType) => {
+    set({ orderType });
   },
 
   setCustomerPhone: (phone: string) => {
@@ -255,11 +549,46 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   setCustomerName: (name: string) => {
-    set({ customerName: name });
+    set({ customerName: name, error: null });
+  },
+
+  setCustomerMembership: (membership: MembershipType) => {
+    set({ customerMembership: membership });
+  },
+
+  setDiscounts: (discounts: LocalDiscount[]) => {
+    const nowMs = Date.now();
+    const { items, selectedCartDiscountId } = get();
+    const repricedItems = items.map((item) => ({
+      ...item,
+      ...computeItemPricing(
+        item.product,
+        item.qty,
+        discounts,
+        nowMs,
+        item.isCustom,
+        item.customPrice
+      ),
+    }));
+
+    // Reset preferred cart discount if it disappeared from active list
+    const stillExists =
+      selectedCartDiscountId !== null &&
+      discounts.some((d) => d.id === selectedCartDiscountId && d.scope === 'CART');
+
+    set({
+      activeDiscounts: discounts,
+      items: repricedItems,
+      selectedCartDiscountId: stillExists ? selectedCartDiscountId : null,
+    });
+  },
+
+  setSelectedCartDiscountId: (discountId: string | null) => {
+    set({ selectedCartDiscountId: discountId });
   },
 
   setPaymentMethod: (method: PaymentMethod) => {
-    set({ paymentMethod: method });
+    set({ paymentMethod: method, paymentReference: '', error: null });
   },
 
   setCashReceived: (amount: number) => {
@@ -267,7 +596,7 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   setPaymentReference: (ref: string) => {
-    set({ paymentReference: ref });
+    set({ paymentReference: ref, error: null });
   },
 
   setConfirmationOpen: (open: boolean) => {
@@ -283,8 +612,11 @@ export const useCartStore = create<CartState>((set, get) => ({
     set({
       idempotencyKey: generateUUIDv7(),
       items: [],
+      orderType: 'DINE_IN',
       customerPhone: '',
       customerName: '',
+      customerMembership: 'KONCO',
+      selectedCartDiscountId: null,
       paymentMethod: 'CASH',
       cashReceived: 0,
       paymentReference: '',
@@ -307,6 +639,7 @@ export const useCartStore = create<CartState>((set, get) => ({
 
   /**
    * Submit Checkout Transaction
+   * - Validates customer name, mandatory 4-digit QRIS reference, and cash sufficiency
    * - Retains idempotencyKey during network retry
    * - Generates NEW UUIDv7 idempotencyKey only on success
    */
@@ -317,6 +650,26 @@ export const useCartStore = create<CartState>((set, get) => ({
       const err = new Error('Keranjang masih kosong');
       set({ error: err.message });
       throw err;
+    }
+
+    const trimmedCustomerName = state.customerName.trim();
+    if (!trimmedCustomerName) {
+      const err = new Error('Nama pelanggan wajib diisi sebelum checkout');
+      set({ error: err.message });
+      throw err;
+    }
+
+    let validatedQrisRef: string | undefined;
+    if (state.paymentMethod === 'QRIS') {
+      const qrisParsed = QrisReferenceSchema.safeParse(state.paymentReference);
+      if (!qrisParsed.success) {
+        const msg =
+          qrisParsed.error.issues[0]?.message ||
+          'Wajib mengisi tepat 4 digit angka terakhir kode referensi QRIS';
+        set({ error: msg });
+        throw new Error(msg);
+      }
+      validatedQrisRef = qrisParsed.data;
     }
 
     const totalAmount = state.getTotalAmount();
@@ -331,22 +684,42 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     set({ isSubmitting: true, error: null });
 
+    const cartResolution = state.getCartDiscountResolution();
+
     const payload: CreateTransactionInput = {
       idempotency_key: state.idempotencyKey,
+      order_type: state.orderType,
       payment_method: state.paymentMethod,
-      payment_reference: state.paymentReference ? state.paymentReference.trim() : undefined,
+      payment_reference:
+        state.paymentMethod === 'QRIS'
+          ? validatedQrisRef
+          : state.paymentReference
+            ? state.paymentReference.trim()
+            : undefined,
       cash_received: state.paymentMethod === 'CASH' ? state.cashReceived : undefined,
-      customer:
-        state.customerPhone && state.customerName
-          ? {
-              phone: state.customerPhone,
-              name: state.customerName.trim(),
-            }
-          : undefined,
-      items: state.items.map((item) => ({
-        product_id: item.product.id,
-        qty: item.qty,
-      })),
+      discount_id: cartResolution.discount?.id ?? null,
+      customer: {
+        name: trimmedCustomerName,
+        membership_type: state.customerMembership,
+        ...(state.customerPhone ? { phone: state.customerPhone } : {}),
+      },
+      items: state.items.map((item) => {
+        const formattedNotes = formatCustomizationNotes(item.customization, item.notes);
+        if (item.isCustom) {
+          return {
+            is_custom_item: true as const,
+            custom_name: item.customName || item.product.name,
+            custom_price: Math.round(item.customPrice ?? item.product.sell_price),
+            qty: item.qty,
+            notes: formattedNotes || undefined,
+          };
+        }
+        return {
+          product_id: item.product.id,
+          qty: item.qty,
+          notes: formattedNotes || undefined,
+        };
+      }),
     };
 
     try {
@@ -356,8 +729,11 @@ export const useCartStore = create<CartState>((set, get) => ({
       set({
         idempotencyKey: generateUUIDv7(),
         items: [],
+        orderType: 'DINE_IN',
         customerPhone: '',
         customerName: '',
+        customerMembership: 'KONCO',
+        selectedCartDiscountId: null,
         paymentMethod: 'CASH',
         cashReceived: 0,
         paymentReference: '',

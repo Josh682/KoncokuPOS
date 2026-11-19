@@ -1,156 +1,36 @@
-# 01 — Skema Database (Cloudflare D1 / SQLite) & Sinkronisasi Dexie.js
+# 01 — Skema Database (Cloudflare D1 / SQLite — 11 Tabel) & Sinkronisasi Dexie.js
 
-## 1. Skema Relasional Utama (`backend/migrations/0001_init.sql`)
-Seluruh nilai uang wajib bertipe `INTEGER` (Rupiah penuh) dan seluruh stempel waktu menggunakan `INTEGER` (*Unix Timestamp* dalam milidetik).
+> **Single Source of Truth:** File DDL berada di `apps/api/migrations/0001_init_schema.sql` dan `0002_v2_features.sql` (dieksekusi berurutan oleh `scripts/lib/applyMigrations.ts`), serta tipe entitas di `packages/shared/src/domain.ts`. Dokumen ini mendefinisikan struktur 11 tabel relasional D1, aturan atomisitas stok/versi, dan penyimpanan lokal `Dexie.js`.
 
-```sql
-PRAGMA foreign_keys = ON;
+## 1. Spesifikasi 11 Tabel Relasional Utama (D1 / SQLite)
+Seluruh nilai mata uang wajib bertipe `INTEGER` (Rupiah penuh), ID menggunakan **UUIDv7** (`TEXT PRIMARY KEY`), dan stempel waktu menggunakan `INTEGER` (*Unix Timestamp* ms).
 
--- 1. Tabel Pengguna (Kasir & Owner)
-CREATE TABLE users (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    name TEXT NOT NULL,
-    role TEXT NOT NULL CHECK (role IN ('OWNER', 'CASHIER')),
-    pin_hash TEXT NOT NULL, -- SHA-256 / PBKDF2 hash dari 6-digit PIN
-    is_active INTEGER NOT NULL DEFAULT 1 CHECK (is_active IN (0, 1)),
-    created_at INTEGER NOT NULL
-);
+| No | Nama Tabel | Kolom Kunci & Constraint | Aturan Invarian & Perilaku |
+| :--- | :--- | :--- | :--- |
+| 1 | `users` | `id`, `username` (`UNIQUE NOT NULL`), `name`, `role` (`'OWNER'` \| `'CASHIER'`), `password_hash` (`NOT NULL`), `pin_hash` (nullable), `is_active` (`0` \| `1`), `created_at` | Login menggunakan `username` + `password`. Akun `CASHIER` hanya dapat di-CRUD oleh `OWNER`. Penghapusan kasir yang memiliki transaksi wajib menggunakan *soft-delete* (`is_active = 0`). |
+| 2 | `attendance_logs` | `id`, `user_id` (`REFERENCES users(id)`), `username_snapshot`, `name_snapshot`, `login_at` (`INTEGER NOT NULL`) | **Append-Only**. Dicatat otomatis secara *silent* setiap kali akun `CASHIER` berhasil login. Hanya dapat dibaca oleh `OWNER`. |
+| 3 | `products` | `id`, `sku` (`UNIQUE`), `name`, `category` (7 enum), `inventory_type` (`'TRACKED_STOCK'` \| `'AVAILABILITY_ONLY'`), `sell_price` (`INTEGER >= 0`), `cost_price` (`INTEGER >= 0`), `stock_qty` (`REAL`), `unit`, `is_available` (`0` \| `1`), `image_url`, `version`, `updated_at` | `cost_price` (HPP) rahasia khusus `OWNER`. Dilindungi trigger `trg_prevent_negative_stock_update` yang menolak `stock_qty < 0` pada `TRACKED_STOCK`. |
+| 4 | `discounts` | `id`, `name`, `scope` (`'PRODUCT'` \| `'CART'`), `product_id` (`REFERENCES products(id)`, `NULL` jika `'CART'`), `discount_type` (`'FIXED'` \| `'PERCENTAGE'`), `discount_value` (`INTEGER > 0`), `start_at`, `end_at`, `is_active` (`0` \| `1`), `created_at`, `updated_at` | Mengatur diskon per menu (`PRODUCT`) maupun per keranjang (`CART`). Perubahan diskon wajib menaikkan `catalog_version` di `system_meta`. |
+| 5 | `system_meta` | `meta_key` (`PRIMARY KEY`), `meta_value`, `updated_at` | Menyimpan `catalog_version` untuk mekanisme *Zero-Read Sync*. |
+| 6 | `customers` | `id`, `phone` (`UNIQUE`, `628...`), `name`, `membership_type` (`'KONCO'` \| `'KOMPENI'`), `visit_count` (`>= 1`), `total_spent` (`INTEGER >= 0`), `last_visit_at`, `created_at` | Memisahkan pelanggan perseorangan (`KONCO`) dan pemilik toko kopi B2B (`KOMPENI`). Di-*upsert* saat *checkout*. |
+| 7 | `transactions` | `id`, `idempotency_key` (`UNIQUE`), `invoice_number` (`UNIQUE`, `KCK-YYMMDD-XXXX`), `cashier_id`, `customer_id`, `customer_name_snapshot`, `customer_phone_snapshot`, `customer_membership_snapshot` (`'KONCO'` \| `'KOMPENI'`), `order_type` (`'DINE_IN'` \| `'TAKEAWAY'`), `payment_method` (`'QRIS'` \| `'CASH'` \| `'TRANSFER'`), `payment_reference`, `subtotal_before_discount`, `discount_amount`, `discount_id`, `total_amount`, `total_cost_amount`, `cash_received`, `change_amount`, `status`, `order_status`, `order_completed_at`, `voided_at`, `void_reason`, `void_approved_by`, `created_at` | **Append-Only / Immutable** untuk nominal uang. Menyimpan *snapshot* membership pelanggan, tipe pesanan (`DINE_IN`/`TAKEAWAY`), dan total potongan diskon. |
+| 8 | `transaction_items` | `id`, `transaction_id`, `product_id` (`NULL` untuk Menu Custom), `sku_snapshot` (`'CUSTOM'` untuk Menu Custom), `is_custom_item` (`0` \| `1`), `product_name_snapshot`, `category_snapshot`, `qty` (`REAL > 0`), `base_price_snapshot`, `discount_amount_snapshot`, `sell_price_snapshot`, `cost_price_snapshot`, `subtotal` | **Immutable**. Mendukung item katalog reguler maupun **Menu Custom** 1x keranjang (`is_custom_item = 1`, `product_id = NULL`, `cost_price_snapshot = 0`). |
+| 9 | `void_requests` | `id`, `transaction_id`, `requested_by`, `reason`, `otp_hash`, `token_hash` (`UNIQUE`), `status`, `expires_at` (`+300000` ms), `resolved_at`, `created_at` | Menyimpan hash SHA-256 OTP 6-digit dan *One-Click Token* untuk otorisasi *Void* oleh *Owner*. |
+| 10 | `inventory_logs` | `id`, `product_id`, `transaction_id`, `change_type` (`'SALE'` \| `'VOID_RETURN'` \| `'RESTOCK'` \| `'OPNAME_ADJUST'`), `qty_delta`, `stock_after`, `notes`, `created_by`, `created_at` | **Append-Only Audit Ledger** untuk pergerakan stok `TRACKED_STOCK`. |
+| 11 | `expenses` | `id`, `idempotency_key` (`UNIQUE`), `description` (`NOT NULL`), `category` (`DEFAULT 'OPERATIONAL'`), `amount` (`INTEGER > 0`), `payment_method` (`'CASH'` \| `'QRIS'` \| `'TRANSFER'`), `created_by` (`REFERENCES users(id)`), `created_by_name_snapshot`, `created_at` | **Append-Only Expense Ledger**. Mencatat belanja/pengeluaran mendadak tengah shift oleh `CASHIER` atau `OWNER`. |
 
--- 2. Tabel Katalog Produk
-CREATE TABLE products (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    sku TEXT UNIQUE NOT NULL,
-    name TEXT NOT NULL,
-    category TEXT NOT NULL CHECK (category IN (
-        'COFFEE', 'NON_COFFEE', 'MANUAL_BREW', 'SNACK',
-        'ROASTED_BEANS', 'RAW_MATERIAL', 'TOOLS'
-    )),
-    inventory_type TEXT NOT NULL CHECK (inventory_type IN (
-        'TRACKED_STOCK',      -- Tools, Beans, Raw Material, Packaged Snack
-        'AVAILABILITY_ONLY'   -- Drinks / Made-to-order
-    )),
-    sell_price INTEGER NOT NULL CHECK (sell_price >= 0),
-    cost_price INTEGER NOT NULL CHECK (cost_price >= 0), -- HPP (Rahasia Owner)
-    stock_qty REAL NOT NULL DEFAULT 0,
-    unit TEXT NOT NULL DEFAULT 'pcs', -- pcs, pack, gram, ml
-    is_available INTEGER NOT NULL DEFAULT 1 CHECK (is_available IN (0, 1)),
-    image_url TEXT,
-    version INTEGER NOT NULL DEFAULT 1,
-    updated_at INTEGER NOT NULL
-);
-
--- 3. Tabel Metadata Versi Katalog (Untuk Zero-Read Sync)
-CREATE TABLE system_meta (
-    meta_key TEXT PRIMARY KEY,
-    meta_value TEXT NOT NULL,
-    updated_at INTEGER NOT NULL
-);
-
--- Seed awal wajib:
-INSERT INTO system_meta (meta_key, meta_value, updated_at)
-VALUES ('catalog_version', '1', 0)
-ON CONFLICT(meta_key) DO NOTHING;
-
--- 4. Tabel Pelanggan (CRM WA Collector)
-CREATE TABLE customers (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    phone TEXT UNIQUE NOT NULL, -- Format wajib: 628xxxxxxxxxx
-    name TEXT NOT NULL,
-    visit_count INTEGER NOT NULL DEFAULT 1 CHECK (visit_count >= 1),
-    total_spent INTEGER NOT NULL DEFAULT 0 CHECK (total_spent >= 0),
-    last_visit_at INTEGER NOT NULL,
-    created_at INTEGER NOT NULL
-);
-
--- 5. Tabel Transaksi Utama (Immutable Header)
-CREATE TABLE transactions (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    idempotency_key TEXT UNIQUE NOT NULL,
-    invoice_number TEXT UNIQUE NOT NULL, -- Format: KCK-YYMMDD-XXXX
-    cashier_id TEXT NOT NULL REFERENCES users(id),
-    customer_id TEXT REFERENCES customers(id),
-    customer_name_snapshot TEXT,
-    customer_phone_snapshot TEXT,
-    payment_method TEXT NOT NULL CHECK (payment_method IN ('QRIS', 'CASH', 'TRANSFER')),
-    payment_reference TEXT,
-    total_amount INTEGER NOT NULL CHECK (total_amount >= 0),
-    total_cost_amount INTEGER NOT NULL CHECK (total_cost_amount >= 0),
-    cash_received INTEGER,
-    change_amount INTEGER,
-    status TEXT NOT NULL CHECK (status IN ('COMPLETED', 'VOID_PENDING', 'VOIDED')),
-    voided_at INTEGER,
-    void_reason TEXT,
-    void_approved_by TEXT CHECK (void_approved_by IN ('OTP_ENTRY', 'ONE_CLICK_LINK') OR void_approved_by IS NULL),
-    created_at INTEGER NOT NULL
-);
-
--- 6. Tabel Detail Item Transaksi (Immutable Lines)
-CREATE TABLE transaction_items (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    transaction_id TEXT NOT NULL REFERENCES transactions(id),
-    product_id TEXT NOT NULL REFERENCES products(id),
-    product_name_snapshot TEXT NOT NULL,
-    category_snapshot TEXT NOT NULL,
-    qty REAL NOT NULL CHECK (qty > 0),
-    sell_price_snapshot INTEGER NOT NULL CHECK (sell_price_snapshot >= 0),
-    cost_price_snapshot INTEGER NOT NULL CHECK (cost_price_snapshot >= 0),
-    subtotal INTEGER NOT NULL CHECK (subtotal >= 0)
-);
-
--- 7. Tabel Permohonan Pembatalan (OTP & One-Click Approve)
-CREATE TABLE void_requests (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    transaction_id TEXT NOT NULL REFERENCES transactions(id),
-    requested_by TEXT NOT NULL REFERENCES users(id),
-    reason TEXT NOT NULL,
-    otp_hash TEXT NOT NULL,          -- SHA-256 hex dari 6-digit OTP
-    token_hash TEXT UNIQUE NOT NULL, -- SHA-256 hex dari One-Click Token
-    status TEXT NOT NULL CHECK (status IN ('PENDING', 'APPROVED', 'EXPIRED', 'REJECTED')),
-    expires_at INTEGER NOT NULL,     -- created_at + 300000 (5 menit)
-    resolved_at INTEGER,
-    created_at INTEGER NOT NULL
-);
-
--- 8. Tabel Buku Besar Stok (Append-Only Audit Log)
-CREATE TABLE inventory_logs (
-    id TEXT PRIMARY KEY, -- UUIDv7
-    product_id TEXT NOT NULL REFERENCES products(id),
-    transaction_id TEXT REFERENCES transactions(id),
-    change_type TEXT NOT NULL CHECK (change_type IN ('SALE', 'VOID_RETURN', 'RESTOCK', 'OPNAME_ADJUST')),
-    qty_delta REAL NOT NULL, -- Negatif untuk SALE, Positif untuk VOID_RETURN & RESTOCK
-    stock_after REAL NOT NULL,
-    notes TEXT,
-    created_by TEXT NOT NULL REFERENCES users(id),
-    created_at INTEGER NOT NULL
-);
-
--- Indeks Performa Kueri
-CREATE INDEX idx_products_category_avail ON products(category, is_available);
-CREATE INDEX idx_customers_phone ON customers(phone);
-CREATE INDEX idx_transactions_created_at ON transactions(created_at DESC);
-CREATE INDEX idx_transactions_invoice ON transactions(invoice_number);
-CREATE INDEX idx_tx_items_tx_id ON transaction_items(transaction_id);
-CREATE INDEX idx_void_req_tx_id ON void_requests(transaction_id, status);
-CREATE INDEX idx_inv_logs_product_id ON inventory_logs(product_id, created_at DESC);
-```
+### Indeks Tambahan Wajib:
+- `CREATE INDEX idx_attendance_login_at ON attendance_logs(login_at DESC, user_id);`
+- `CREATE INDEX idx_discounts_active_period ON discounts(is_active, start_at, end_at);`
+- `CREATE INDEX idx_customers_membership_spent ON customers(membership_type, total_spent DESC);`
+- `CREATE INDEX idx_expenses_created_at ON expenses(created_at DESC);`
 
 ---
 
-## 2. Aturan Pemotongan Stok Atomik (Anti-Race Condition di D1)
-Saat mengurangi stok produk `TRACKED_STOCK` atau mengubah `catalog_version`, gunakan pernyataan SQL bersyarat di dalam `db.batch()` untuk mencegah stok minus ketika dua kasir menekan tombol bayar bersamaan:
+## 2. Aturan Pemotongan Stok Atomik & Kenaikan `catalog_version` (D1)
+Setiap perubahan produk (termasuk *bulk import* Excel), perubahan diskon (`discounts`), atau pemotongan stok `TRACKED_STOCK` wajib dieksekusi di dalam `db.batch()` bersama kenaikan `catalog_version`:
 
 ```sql
--- Pemotongan stok atomik: wajib memeriksa bahwa baris yang terpengaruh (changes) == 1
-UPDATE products
-SET stock_qty = stock_qty - ?1,
-    version = version + 1,
-    updated_at = ?2
-WHERE id = ?3
-  AND inventory_type = 'TRACKED_STOCK'
-  AND is_available = 1
-  AND stock_qty >= ?1;
-
--- Setiap ada perubahan produk atau stok, naikkan catalog_version global:
 UPDATE system_meta
 SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
     updated_at = ?1
@@ -159,62 +39,10 @@ WHERE meta_key = 'catalog_version';
 
 ---
 
-## 3. Skema IndexedDB Lokal (`Dexie.js` — `KoncokuLocalDB`)
-Di sisi *frontend*, `Dexie.js` menyimpan katalog produk (tanpa `cost_price` demi keamanan jika perangkat kasir dibuka via DevTools), *cache* pelanggan, dan antrean transaksi:
-
-```typescript
-import Dexie, { type EntityTable } from 'dexie';
-
-export interface LocalProduct {
-  id: string;
-  sku: string;
-  name: string;
-  category: 'COFFEE' | 'NON_COFFEE' | 'MANUAL_BREW' | 'SNACK' | 'ROASTED_BEANS' | 'RAW_MATERIAL' | 'TOOLS';
-  inventory_type: 'TRACKED_STOCK' | 'AVAILABILITY_ONLY';
-  sell_price: number;
-  stock_qty: number;
-  unit: string;
-  is_available: 0 | 1;
-  image_url: string | null;
-  version: number;
-}
-
-export interface LocalCustomer {
-  id: string;
-  phone: string; // 628xxxxxxxxxx
-  name: string;
-  visit_count: number;
-  last_visit_at: number;
-}
-
-export interface SyncMeta {
-  key: 'catalog_version';
-  value: string;
-  updated_at: number;
-}
-
-export interface OfflineTxQueueItem {
-  idempotency_key: string;
-  payload: unknown;
-  created_at: number;
-  status: 'PENDING' | 'SYNCING' | 'FAILED_CONFLICT';
-  error_message?: string;
-}
-
-export class KoncokuLocalDB extends Dexie {
-  products!: EntityTable<LocalProduct, 'id'>;
-  customers!: EntityTable<LocalCustomer, 'id'>;
-  sync_meta!: EntityTable<SyncMeta, 'key'>;
-  offline_tx_queue!: EntityTable<OfflineTxQueueItem, 'idempotency_key'>;
-
-  constructor() {
-    super('KoncokuLocalDB');
-    this.version(1).stores({
-      products: 'id, &sku, name, category, is_available',
-      customers: 'id, &phone, name',
-      sync_meta: 'key',
-      offline_tx_queue: 'idempotency_key, created_at, status',
-    });
-  }
-}
-```
+## 3. Skema IndexedDB Lokal (`Dexie.js` — `KoncokuLocalDB` v2)
+Di sisi *frontend* (`apps/web/src/db/`), `Dexie.js` menyimpan data lokal untuk menjamin pembacaan $< 10\text{ ms}$:
+- **Tabel `products`:** Indeks `'id, &sku, name, category, is_available'` (tipe `LocalProduct`, **tanpa `cost_price`**).
+- **Tabel `discounts`:** Indeks `'id, scope, product_id, is_active, start_at, end_at'` (tipe `LocalDiscount` untuk merender **Harga Coret** dan diskon keranjang secara instan di kasir).
+- **Tabel `customers`:** Indeks `'id, &phone, name, membership_type'` (tipe `LocalCustomer` menyertakan `membership_type: 'KONCO' | 'KOMPENI'`).
+- **Tabel `sync_meta`:** Indeks `'key'` (`'catalog_version'`).
+- **Tabel `offline_tx_queue`:** Indeks `'idempotency_key, created_at, status'`.

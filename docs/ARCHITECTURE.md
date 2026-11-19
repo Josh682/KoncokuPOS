@@ -4,20 +4,20 @@
 
 ```mermaid
 flowchart LR
-    subgraph Client["BROWSER KASIR (Local-First SPA)"]
-        UI["React 19 + Tailwind UI"]
-        Zustand["Zustand Cart Store\n(UUIDv7 Idempotency)"]
+    subgraph Client["BROWSER KASIR / OWNER (Local-First SPA)"]
+        UI["React 19 + Tailwind UI\n+ XLSX & Analytics Charts"]
+        Zustand["Zustand Cart Store\n(UUIDv7, Custom Items, Discounts)"]
         Repo["IPosRepository\n(Data Abstraction)"]
-        Dexie[("Dexie.js / IndexedDB\nProducts, Customers, Queue")]
+        Dexie[("Dexie.js / IndexedDB\nProducts, Discounts, Customers, Queue")]
         UI <--> Zustand
         UI <--> Repo
         Repo <--> Dexie
     end
 
     subgraph Edge["CLOUDFLARE WORKERS / VPS (Hono.js API)"]
-        API["Hono.js REST Router\n+ Zod Validator"]
+        API["Hono.js REST Router\n+ Zod Validator + RBAC"]
         NotifPort["INotificationProvider\n(Port Interface)"]
-        D1[("Cloudflare D1 / SQLite\n8 Immutable/Core Tables")]
+        D1[("Cloudflare D1 / SQLite\n11 Core & Append-Only Tables")]
         R2[("Cloudflare R2 / S3\nWebP < 40KB")]
         API <--> D1
         API <--> R2
@@ -29,7 +29,7 @@ flowchart LR
         WA["WhatsApp Gateway / wa.me\n(Struk Digital & Audit)"]
     end
 
-    Repo -- "1. Sync Version (304 / Delta)\n2. Atomic Checkout POST\n3. Void Polling 3s" --> API
+    Repo -- "1. Sync Version (Products + Discounts + Customers)\n2. Atomic Checkout & Ad-Hoc Expenses\n3. Silent Attendance on Login" --> API
     NotifPort --> TG
     NotifPort --> WA
 ```
@@ -51,21 +51,26 @@ flowchart LR
 
 ## 3. Kontrak Abstraksi Wajib (Ports & Adapters)
 
-### 3.1. Frontend Repository Port (`frontend/src/services/posRepository.ts`)
-Komponen React **dilarang keras** memanggil `fetch()` atau mengakses tabel `Dexie` secara langsung. Seluruh operasi wajib melewati antarmuka berikut:
+### 3.1. Frontend Repository Port (`apps/web/src/services/posRepository.ts`)
+Komponen React **dilarang keras** memanggil `fetch()` atau mengakses tabel `Dexie` secara langsung. Seluruh operasi wajib melewati antarmuka `IPosRepository`:
 
 ```typescript
 export interface IPosRepository {
-  // Katalog & Sinkronisasi Lokal (<10ms read)
+  // Autentikasi Username & Password
+  login(username: string, password: string): Promise<LoginResponse>;
+
+  // Katalog, Diskon Aktif, & Sinkronisasi Lokal (<10ms read)
   syncCatalogIfNeeded(): Promise<{ updated: boolean; version: number }>;
-  searchProductsLocal(query: string, category: ProductCategory | 'ALL'): Promise<Product[]>;
-  
-  // CRM Lokal & Normalisasi
-  searchCustomersByPhonePrefix(partialPhone: string): Promise<Customer[]>;
-  
-  // Transaksi & Offline Resilience
-  submitTransaction(payload: CreateTransactionInput): Promise<TransactionReceiptResponse>;
-  
+  searchProductsLocal(query: string, category: ProductCategory | 'ALL'): Promise<LocalProductWithDiscount[]>;
+  getActiveCartDiscountsLocal(): Promise<LocalDiscount[]>;
+
+  // CRM Lokal (Membership KONCO & KOMPENI)
+  searchCustomersByPhonePrefix(partialPhone: string): Promise<LocalCustomer[]>;
+
+  // Transaksi, Pengeluaran Mendadak, & Offline Resilience
+  submitTransaction(payload: CreateTransactionInput): Promise<PublicReceiptData>;
+  submitExpense(payload: CreateExpenseInput): Promise<ExpenseEntity>;
+
   // Alur Pembatalan (Void)
   requestVoid(payload: CreateVoidRequestInput): Promise<{ voidRequestId: string; expiresAt: number }>;
   verifyVoidOtp(voidRequestId: string, otpCode: string): Promise<{ status: 'VOIDED' }>;
@@ -73,21 +78,10 @@ export interface IPosRepository {
 }
 ```
 
-### 3.2. Backend Notification Port (`backend/src/providers/notification.ts`)
+### 3.2. Backend Notification Port (`apps/api/src/providers/notification.ts`)
 Rute API Hono.js dilarang memanggil URL API Telegram atau WhatsApp secara langsung. Gunakan injeksi `INotificationProvider` yang dieksekusi di latar belakang menggunakan `executionCtx.waitUntil()` agar tidak memperlambat respons kasir:
 
 ```typescript
-export interface VoidApprovalNotificationPayload {
-  invoiceNumber: string;
-  cashierName: string;
-  paymentMethod: 'QRIS' | 'CASH' | 'TRANSFER';
-  totalAmount: number;
-  itemsSummary: Array<{ name: string; qty: number; subtotal: number }>;
-  reason: string;
-  plainOtpCode: string;       // Hanya dikirim ke Owner, tidak pernah ke response API kasir
-  oneClickApproveUrl: string; // https://pos.koncoku.com/void-approve?token=...
-}
-
 export interface INotificationProvider {
   sendVoidApprovalRequest(payload: VoidApprovalNotificationPayload): Promise<void>;
   sendOwnerAuditReceipt(receipt: PublicReceiptData & { totalCostAmount: number; grossProfit: number }): Promise<void>;
@@ -96,8 +90,14 @@ export interface INotificationProvider {
 
 ---
 
-## 4. Matriks Peran & Keamanan (RBAC)
-- **Autentikasi Kasir Cepat:** Menggunakan 6-digit PIN yang disimpan sebagai *hash* (`SHA-256` dengan *salt* atau `PBKDF2` di Web Crypto API Workers) pada kolom `users.pin_hash`.
-- **Pemisahan Hak Akses:**
-  - `CASHIER`: Membaca katalog, membuat transaksi, mengajukan permohonan *void*, memasukkan kode OTP *void* dari *Owner*. **Dilarang** melihat `cost_price` (HPP) atau menyetujui *void* sendiri.
-  - `OWNER`: Memiliki seluruh akses `CASHIER`, ditambah akses manajemen katalog/stok, laporan laba kotor (selisih `total_amount - total_cost_amount`), dan menyetujui *void* via OTP maupun tautan *One-Click Approve*.
+## 4. Matriks Peran, Autentikasi, & Pencatatan Absensi Silent (RBAC)
+1. **Autentikasi Username & Password:**
+   - Seluruh pengguna (`CASHIER` dan `OWNER`) login melalui `POST /api/auth/login` menggunakan `username` (unik, *case-insensitive*) dan `password` (khusus akun `CASHIER`, password ditetapkan tepat **4 digit angka** `/^\d{4}$/`).
+   - Verifikasi menggunakan Web Crypto `PBKDF2-SHA256` dengan salt acak 16-byte per user (`pbkdf2_sha256$<iter>$<salt>$<hash>`, default `10.000` iterasi yang dapat diubah tanpa migrasi) dan perbandingan *constant-time*.
+   - **Masa Berlaku Token JWT:** Token `CASHIER` kedaluwarsa **12 jam** setelah login (memastikan kasir login ulang tiap shift untuk mencatat absensi); token `OWNER` berlaku **7 hari**.
+2. **Pencatatan Absensi Kasir Otomatis (*Silent Attendance*):**
+   - Setiap kali pengguna dengan `role === 'CASHIER'` berhasil login, *backend* secara otomatis menyisipkan baris ke tabel `attendance_logs` (`user_id`, `username_snapshot`, `name_snapshot`, `login_at`).
+   - **Aturan Silent:** Respons login ke kasir dan antarmuka kasir **dilarang** menampilkan *toast*, *banner*, atau indikator apa pun bahwa jam login sedang dicatat. Data absensi ini eksklusif hanya dapat dilihat oleh `OWNER` di halaman Back-Office.
+3. **Tata Kelola Akun & Hak Akses:**
+   - `CASHIER`: Membaca katalog & diskon, memilih tipe pesanan (`DINE_IN` / `TAKEAWAY`) & membership pelanggan (`KONCO` / `KOMPENI`), menambah *Menu Custom* (1x keranjang), mencatat pengeluaran mendadak (`POST /api/expenses`), mengatur ketersediaan stok shift, serta mengajukan *void*. **Dilarang** mengelola akun user, melihat HPP (`cost_price`), atau melihat log absensi.
+   - `OWNER`: Memiliki seluruh akses `CASHIER`, ditambah **CRUD akun kasir** (`/api/admin/users` — kasir tanpa histori dihapus permanen, sedangkan kasir dengan histori dinonaktifkan via *soft-delete* `is_active = 0`; akun `OWNER` tidak dapat diubah/dihapus via API ini), manajemen diskon/promosi, *bulk import* menu via Excel, *export raw report* ke Excel, grafik analitik, tabel pelanggan `KONCO` vs `KOMPENI`, dan laporan absensi kasir.

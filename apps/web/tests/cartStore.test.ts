@@ -1,9 +1,14 @@
 import { describe, it, expect, beforeEach, vi } from 'vitest';
-import { isValidUUIDv7, type LocalProduct, type PublicReceiptData } from '@koncoku/shared';
+import {
+  isValidUUIDv7,
+  type LocalDiscount,
+  type LocalProduct,
+  type PublicReceiptData,
+} from '@koncoku/shared';
 import { useCartStore } from '../src/stores/cartStore';
 import type { IPosRepository } from '../src/services/posRepository';
 
-describe('Stage 3 — Zustand Cart & Checkout Store', () => {
+describe('Stage 3 & Stage 9 — Zustand Cart & Checkout Store', () => {
   const trackedProductLowStock: LocalProduct = {
     id: '01931000-0000-7000-8000-000000000006',
     sku: 'BNS-GAYO-200G',
@@ -62,6 +67,7 @@ describe('Stage 3 — Zustand Cart & Checkout Store', () => {
 
   beforeEach(() => {
     // Reset store before each test
+    useCartStore.getState().setDiscounts([]);
     useCartStore.getState().clearCart();
     useCartStore.getState().resetCheckout();
   });
@@ -87,7 +93,9 @@ describe('Stage 3 — Zustand Cart & Checkout Store', () => {
 
     it('locks the SAME idempotency_key during network retry failure', async () => {
       useCartStore.getState().addItem(availableDrinkProduct);
+      useCartStore.getState().setCustomerName('Andi Wijaya');
       useCartStore.getState().setPaymentMethod('QRIS');
+      useCartStore.getState().setPaymentReference('4829');
 
       const lockedKey = useCartStore.getState().idempotencyKey;
 
@@ -112,6 +120,7 @@ describe('Stage 3 — Zustand Cart & Checkout Store', () => {
         created_at: Date.now(),
         status: 'COMPLETED',
         payment_method: 'QRIS',
+        payment_reference: '4829',
         total_amount: 22000,
         cash_received: 22000,
         change_amount: 0,
@@ -207,12 +216,54 @@ describe('Stage 3 — Zustand Cart & Checkout Store', () => {
       useCartStore.getState().setCustomerName('Budi Santoso');
       expect(useCartStore.getState().customerName).toBe('Budi Santoso');
     });
+
+    it('requires mandatory customerName before allowing checkout even without phone', async () => {
+      useCartStore.getState().addItem(availableDrinkProduct); // 22.000
+      useCartStore.getState().setPaymentMethod('QRIS');
+      useCartStore.getState().setPaymentReference('4829');
+
+      // Initially customerName is empty -> cannot checkout
+      expect(useCartStore.getState().canCheckout()).toBe(false);
+
+      const mockRepo = {
+        submitCheckout: vi.fn().mockResolvedValue({
+          invoice_number: 'KCK-261109-0100',
+          created_at: Date.now(),
+          status: 'COMPLETED',
+          payment_method: 'QRIS',
+          payment_reference: '4829',
+          total_amount: 22000,
+          items: [],
+        } as PublicReceiptData),
+      } as unknown as IPosRepository;
+
+      await expect(useCartStore.getState().submitCheckout(mockRepo)).rejects.toThrow(
+        'Nama pelanggan wajib diisi sebelum checkout'
+      );
+      expect(mockRepo.submitCheckout).not.toHaveBeenCalled();
+
+      // Fill only whitespace -> still invalid
+      useCartStore.getState().setCustomerName('   ');
+      expect(useCartStore.getState().canCheckout()).toBe(false);
+
+      // Fill customerName WITHOUT phone -> valid and submits customer.name + default membership_type KONCO
+      useCartStore.getState().setCustomerName('Siti Aminah');
+      expect(useCartStore.getState().canCheckout()).toBe(true);
+
+      await useCartStore.getState().submitCheckout(mockRepo);
+      expect(mockRepo.submitCheckout).toHaveBeenCalledTimes(1);
+      const sentPayload = (mockRepo.submitCheckout as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(sentPayload.customer).toEqual({ name: 'Siti Aminah', membership_type: 'KONCO' });
+      expect(sentPayload.customer.phone).toBeUndefined();
+      expect(sentPayload.order_type).toBe('DINE_IN');
+    });
   });
 
   describe('4. Metode Bayar & Kalkulasi Kembalian CASH', () => {
     it('calculates total and change accurately in INTEGER Rupiah', () => {
       useCartStore.getState().addItem(availableDrinkProduct); // 22.000
       useCartStore.getState().addItem(trackedProductLowStock); // 85.000
+      useCartStore.getState().setCustomerName('Pelanggan Tunai');
 
       const total = useCartStore.getState().getTotalAmount();
       expect(total).toBe(107000);
@@ -232,6 +283,151 @@ describe('Stage 3 — Zustand Cart & Checkout Store', () => {
       expect(useCartStore.getState().isCashSufficient()).toBe(true);
       expect(useCartStore.getState().getChangeAmount()).toBe(43000);
       expect(useCartStore.getState().canCheckout()).toBe(true);
+    });
+  });
+
+  describe('5. Stage 9 — Stacked Discounts, Menu Custom, Order Type, Membership & QRIS 4-Digit', () => {
+    const now = Date.now();
+    const productPromo: LocalDiscount = {
+      id: '01931000-0000-7000-8000-000000000701',
+      name: 'Diskon Latte 2.000',
+      scope: 'PRODUCT',
+      product_id: availableDrinkProduct.id,
+      discount_type: 'FIXED',
+      discount_value: 2000,
+      start_at: now - 60_000,
+      end_at: now + 3_600_000,
+      is_active: 1,
+    };
+
+    const cartPromo: LocalDiscount = {
+      id: '01931000-0000-7000-8000-000000000702',
+      name: 'Promo Keranjang 10%',
+      scope: 'CART',
+      product_id: null,
+      discount_type: 'PERCENTAGE',
+      discount_value: 10,
+      start_at: now - 60_000,
+      end_at: now + 3_600_000,
+      is_active: 1,
+    };
+
+    it('calculates stacked PRODUCT discount first then CART discount and attaches discount_id on checkout', async () => {
+      useCartStore.getState().setDiscounts([productPromo, cartPromo]);
+      useCartStore.getState().addItem(availableDrinkProduct); // 22.000 - 2.000 = 20.000
+
+      expect(useCartStore.getState().getGrossSubtotal()).toBe(22000);
+      expect(useCartStore.getState().getItemDiscountsTotal()).toBe(2000);
+      expect(useCartStore.getState().getSubtotalAfterItemDiscount()).toBe(20000);
+      // 10% of 20.000 = 2.000 -> 18.000
+      expect(useCartStore.getState().getCartDiscountResolution().cartDiscount).toBe(2000);
+      expect(useCartStore.getState().getTotalAmount()).toBe(18000);
+
+      useCartStore.getState().setCustomerName('Budi Promo');
+      useCartStore.getState().setOrderType('TAKEAWAY');
+      useCartStore.getState().setCustomerMembership('KOMPENI');
+      useCartStore.getState().setPaymentMethod('CASH');
+      useCartStore.getState().setCashReceived(20000);
+
+      const mockRepo = {
+        submitCheckout: vi.fn().mockResolvedValue({
+          invoice_number: 'KCK-261115-0001',
+          created_at: Date.now(),
+          status: 'COMPLETED',
+          order_type: 'TAKEAWAY',
+          payment_method: 'CASH',
+          subtotal_before_discount: 22000,
+          discount_amount: 4000,
+          discount_id: cartPromo.id,
+          total_amount: 18000,
+          cash_received: 20000,
+          change_amount: 2000,
+          customer_membership_snapshot: 'KOMPENI',
+          items: [],
+        } as PublicReceiptData),
+      } as unknown as IPosRepository;
+
+      await useCartStore.getState().submitCheckout(mockRepo);
+
+      const sentPayload = (mockRepo.submitCheckout as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(sentPayload.order_type).toBe('TAKEAWAY');
+      expect(sentPayload.discount_id).toBe(cartPromo.id);
+      expect(sentPayload.customer).toEqual({ name: 'Budi Promo', membership_type: 'KOMPENI' });
+
+      // Resets orderType & membership back to defaults after checkout
+      expect(useCartStore.getState().orderType).toBe('DINE_IN');
+      expect(useCartStore.getState().customerMembership).toBe('KONCO');
+    });
+
+    it('adds 1-cart ephemeral Menu Custom items and includes custom_name/custom_price in payload', async () => {
+      const ok = useCartStore.getState().addCustomItem('Kopi Request Oat Milk', 35000, 2, 'Gelas terpisah');
+      expect(ok).toBe(true);
+      expect(useCartStore.getState().items).toHaveLength(1);
+      expect(useCartStore.getState().items[0]?.isCustom).toBe(true);
+      expect(useCartStore.getState().getTotalAmount()).toBe(70000);
+
+      // Re-pricing discounts leaves custom item discount at 0 while allowing stacked CART discount
+      useCartStore.getState().setDiscounts([cartPromo]);
+      expect(useCartStore.getState().getItemDiscountsTotal()).toBe(0);
+      expect(useCartStore.getState().getTotalAmount()).toBe(63000); // 70.000 - 10%
+
+      useCartStore.getState().setDiscounts([]);
+      useCartStore.getState().setCustomerName('Tamu Custom');
+      useCartStore.getState().setPaymentMethod('CASH');
+      useCartStore.getState().setCashReceived(70000);
+
+      const mockRepo = {
+        submitCheckout: vi.fn().mockResolvedValue({
+          invoice_number: 'KCK-261115-0002',
+          created_at: Date.now(),
+          status: 'COMPLETED',
+          payment_method: 'CASH',
+          total_amount: 70000,
+          items: [],
+        } as PublicReceiptData),
+      } as unknown as IPosRepository;
+
+      await useCartStore.getState().submitCheckout(mockRepo);
+      const sentPayload = (mockRepo.submitCheckout as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(sentPayload.items[0]).toEqual({
+        is_custom_item: true,
+        custom_name: 'Kopi Request Oat Milk',
+        custom_price: 35000,
+        qty: 2,
+        notes: 'Gelas terpisah',
+      });
+      // Custom item does not linger in next cart
+      expect(useCartStore.getState().items).toHaveLength(0);
+    });
+
+    it('enforces mandatory exact 4-digit QRIS reference code and preserves leading zeros', async () => {
+      useCartStore.getState().addItem(availableDrinkProduct);
+      useCartStore.getState().setCustomerName('Pelanggan QRIS');
+      useCartStore.getState().setPaymentMethod('QRIS');
+
+      // Empty or <4 digits rejected
+      expect(useCartStore.getState().isQrisReferenceValid()).toBe(false);
+      expect(useCartStore.getState().canCheckout()).toBe(false);
+
+      useCartStore.getState().setPaymentReference('123');
+      expect(useCartStore.getState().isQrisReferenceValid()).toBe(false);
+      expect(useCartStore.getState().canCheckout()).toBe(false);
+
+      const mockRepo = {
+        submitCheckout: vi.fn(),
+      } as unknown as IPosRepository;
+
+      await expect(useCartStore.getState().submitCheckout(mockRepo)).rejects.toThrow(/4 digit/i);
+      expect(mockRepo.submitCheckout).not.toHaveBeenCalled();
+
+      // Leading zero 4-digit accepted cleanly
+      useCartStore.getState().setPaymentReference('0042');
+      expect(useCartStore.getState().isQrisReferenceValid()).toBe(true);
+      expect(useCartStore.getState().canCheckout()).toBe(true);
+
+      // Switching payment method clears stale reference
+      useCartStore.getState().setPaymentMethod('TRANSFER');
+      expect(useCartStore.getState().paymentReference).toBe('');
     });
   });
 });

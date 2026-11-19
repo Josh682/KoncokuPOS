@@ -27,6 +27,9 @@ export type UserRole = (typeof USER_ROLES)[number];
 export const TRANSACTION_STATUSES = ['COMPLETED', 'VOID_PENDING', 'VOIDED'] as const;
 export type TransactionStatus = (typeof TRANSACTION_STATUSES)[number];
 
+export const ORDER_STATUSES = ['PROCESSING', 'COMPLETED'] as const;
+export type OrderStatus = (typeof ORDER_STATUSES)[number];
+
 export const VOID_REQUEST_STATUSES = ['PENDING', 'APPROVED', 'EXPIRED', 'REJECTED'] as const;
 export type VoidRequestStatus = (typeof VOID_REQUEST_STATUSES)[number];
 
@@ -36,14 +39,130 @@ export type VoidApprovalType = (typeof VOID_APPROVAL_TYPES)[number];
 export const INVENTORY_CHANGE_TYPES = ['SALE', 'VOID_RETURN', 'RESTOCK', 'OPNAME_ADJUST'] as const;
 export type InventoryChangeType = (typeof INVENTORY_CHANGE_TYPES)[number];
 
+export const MEMBERSHIP_TYPES = ['KONCO', 'KOMPENI'] as const;
+export type MembershipType = (typeof MEMBERSHIP_TYPES)[number];
+
+export const ORDER_TYPES = ['DINE_IN', 'TAKEAWAY'] as const;
+export type OrderType = (typeof ORDER_TYPES)[number];
+
+export const DISCOUNT_SCOPES = ['PRODUCT', 'CART'] as const;
+export type DiscountScope = (typeof DISCOUNT_SCOPES)[number];
+
+export const DISCOUNT_TYPES = ['FIXED', 'PERCENTAGE'] as const;
+export type DiscountType = (typeof DISCOUNT_TYPES)[number];
+
+export const ANALYTICS_PERIODS = ['WEEKLY', 'MONTHLY', 'YEARLY'] as const;
+export type AnalyticsPeriod = (typeof ANALYTICS_PERIODS)[number];
+
+export const EXPENSE_CATEGORIES = ['OPERATIONAL', 'SUPPLIES', 'OTHER'] as const;
+export type ExpenseCategory = (typeof EXPENSE_CATEGORIES)[number];
+
+// Drink Customization Enums
+export const BEVERAGE_TEMPERATURES = ['HOT', 'ICE'] as const;
+export type BeverageTemperature = (typeof BEVERAGE_TEMPERATURES)[number];
+
+export const SUGAR_LEVELS = ['NO', 'LOW', 'NORMAL'] as const;
+export type SugarLevel = (typeof SUGAR_LEVELS)[number];
+
+export const ICE_LEVELS = ['NO', 'LOW', 'NORMAL'] as const;
+export type IceLevel = (typeof ICE_LEVELS)[number];
+
+export interface ItemCustomization {
+  temperature?: BeverageTemperature;
+  sugar_level?: SugarLevel;
+  ice_level?: IceLevel;
+  notes?: string;
+}
+
+export function formatCustomizationNotes(
+  customization?: ItemCustomization,
+  rawNotes?: string
+): string {
+  const parts: string[] = [];
+
+  if (customization) {
+    if (customization.temperature) {
+      parts.push(customization.temperature === 'ICE' ? 'Ice' : 'Hot');
+    }
+    if (customization.sugar_level) {
+      const sugarMap: Record<SugarLevel, string> = {
+        NO: 'No Sugar',
+        LOW: 'Low Sugar',
+        NORMAL: 'Normal Sugar',
+      };
+      parts.push(sugarMap[customization.sugar_level] || `${customization.sugar_level} Sugar`);
+    }
+    if (customization.temperature === 'ICE' && customization.ice_level) {
+      const iceMap: Record<IceLevel, string> = {
+        NO: 'No Ice',
+        LOW: 'Low Ice',
+        NORMAL: 'Normal Ice',
+      };
+      parts.push(iceMap[customization.ice_level] || `${customization.ice_level} Ice`);
+    }
+    if (customization.notes && customization.notes.trim()) {
+      parts.push(customization.notes.trim());
+    }
+  }
+
+  if (rawNotes && rawNotes.trim()) {
+    const trimmed = rawNotes.trim();
+    if (!parts.includes(trimmed)) {
+      parts.push(trimmed);
+    }
+  }
+
+  return parts.join(', ');
+}
+
 // Database entities (Cloudflare D1 / SQLite)
 export interface UserEntity {
   id: string; // UUIDv7
+  username: string;
   name: string;
   role: UserRole;
-  pin_hash: string;
+  password_hash: string;
+  pin_hash: string; // legacy column, empty string for new users
   is_active: 0 | 1;
   created_at: number; // Unix ms
+}
+
+export type PublicUser = Omit<UserEntity, 'password_hash' | 'pin_hash'> & {
+  last_login_at?: number | null;
+};
+
+export interface AttendanceLogEntity {
+  id: string; // UUIDv7
+  user_id: string;
+  username_snapshot: string;
+  name_snapshot: string;
+  login_at: number; // Unix ms
+}
+
+export interface DiscountEntity {
+  id: string; // UUIDv7
+  name: string;
+  scope: DiscountScope;
+  product_id: string | null;
+  discount_type: DiscountType;
+  discount_value: number; // Integer (Rupiah or 1-100%)
+  start_at: number; // Unix ms
+  end_at: number; // Unix ms
+  is_active: 0 | 1;
+  created_at: number;
+  updated_at: number;
+}
+
+export interface ExpenseEntity {
+  id: string; // UUIDv7
+  idempotency_key: string;
+  description: string;
+  category: ExpenseCategory;
+  amount: number; // Integer (Rupiah)
+  payment_method: PaymentMethod;
+  created_by: string;
+  created_by_name_snapshot: string;
+  created_at: number;
 }
 
 export interface ProductEntity {
@@ -72,6 +191,7 @@ export interface CustomerEntity {
   id: string; // UUIDv7
   phone: string; // 628xxxxxxxxxx
   name: string;
+  membership_type?: MembershipType;
   visit_count: number;
   total_spent: number; // Integer (Rupiah)
   last_visit_at: number;
@@ -86,13 +206,20 @@ export interface TransactionEntity {
   customer_id: string | null;
   customer_name_snapshot: string | null;
   customer_phone_snapshot: string | null;
+  customer_membership_snapshot?: MembershipType | null;
+  order_type?: OrderType;
   payment_method: PaymentMethod;
   payment_reference: string | null;
+  subtotal_before_discount?: number | null;
+  discount_amount?: number;
+  discount_id?: string | null;
   total_amount: number; // Integer
   total_cost_amount: number; // Integer (HPP)
   cash_received: number | null; // Integer
   change_amount: number | null; // Integer
   status: TransactionStatus;
+  order_status?: OrderStatus;
+  order_completed_at?: number | null;
   voided_at: number | null;
   void_reason: string | null;
   void_approved_by: VoidApprovalType | null;
@@ -102,10 +229,14 @@ export interface TransactionEntity {
 export interface TransactionItemEntity {
   id: string; // UUIDv7
   transaction_id: string;
-  product_id: string;
+  product_id: string | null;
+  sku_snapshot?: string;
+  is_custom_item?: 0 | 1;
   product_name_snapshot: string;
   category_snapshot: string;
   qty: number;
+  base_price_snapshot?: number; // Integer
+  discount_amount_snapshot?: number; // Integer
   sell_price_snapshot: number; // Integer
   cost_price_snapshot: number; // Integer (HPP)
   subtotal: number; // Integer
@@ -155,9 +286,12 @@ export interface LocalCustomer {
   id: string;
   phone: string;
   name: string;
+  membership_type?: MembershipType;
   visit_count: number;
   last_visit_at: number;
 }
+
+export type LocalDiscount = Omit<DiscountEntity, 'created_at' | 'updated_at'>;
 
 export interface SyncMeta {
   key: string;
@@ -165,19 +299,122 @@ export interface SyncMeta {
   updated_at: number;
 }
 
+export type OfflineTxQueueStatus = 'PENDING' | 'PENDING_SYNC' | 'SYNCING' | 'FAILED_CONFLICT' | 'SYNCED';
+
 export interface OfflineTxQueueItem {
   idempotency_key: string;
   payload: unknown;
   created_at: number;
-  status: 'PENDING' | 'SYNCING' | 'FAILED_CONFLICT';
+  status: OfflineTxQueueStatus;
   error_message?: string;
 }
 
-export interface PublicReceiptItem {
+export interface AdminProductEntity extends ProductEntity {}
+
+export interface InventoryLogWithDetails {
+  id: string;
   product_id: string;
+  product_name: string;
+  change_type: InventoryChangeType;
+  qty_delta: number;
+  stock_after: number;
+  notes: string | null;
+  created_by: string;
+  created_by_name: string;
+  created_at: number;
+}
+
+export interface AdminReportSummary {
+  period: {
+    from: number;
+    to: number;
+  };
+  total_transactions: number;
+  total_omzet: number;
+  total_cost: number;
+  gross_profit: number;
+  total_expenses?: number;
+  net_margin?: number;
+  payment_breakdown: {
+    CASH: { count: number; total: number };
+    QRIS: { count: number; total: number };
+    TRANSFER: { count: number; total: number };
+  };
+  total_void_transactions: number;
+  total_void_amount: number;
+  recent_inventory_logs: InventoryLogWithDetails[];
+}
+
+export interface AdminCustomersByMembershipResponse {
+  konco: CustomerEntity[];
+  kompeni: CustomerEntity[];
+}
+
+export interface AnalyticsPieSlice {
+  key: string;
+  product_id: string | null;
+  sku: string;
+  item_name: string;
+  category: string;
+  total_qty: number;
+  sales_amount: number;
+  percentage: number;
+}
+
+export interface AnalyticsExpensePieSlice {
+  key: string;
+  description: string;
+  category: ExpenseCategory;
+  count: number;
+  total_amount: number;
+  percentage: number;
+}
+
+export interface AnalyticsLinePoint {
+  bucket_key: string;
+  label: string;
+  start_at: number;
+  end_at: number;
+  omzet: number;
+  expenses: number;
+  net_margin: number;
+}
+
+export interface AdminAnalyticsResponse {
+  filters: {
+    period: AnalyticsPeriod;
+    category: ProductCategoryFilter;
+    product_id: string;
+  };
+  axes: {
+    x_unit: 'DAY' | 'WEEK' | 'MONTH';
+    y_unit: 'IDR';
+  };
+  period_range: {
+    from: number;
+    to: number;
+  };
+  pie_chart: AnalyticsPieSlice[];
+  expenses_pie_chart?: AnalyticsExpensePieSlice[];
+  line_chart: AnalyticsLinePoint[];
+  totals: {
+    omzet: number;
+    cogs: number;
+    operational_expenses: number;
+    expenses: number;
+    net_margin: number;
+  };
+}
+
+export interface PublicReceiptItem {
+  product_id: string | null;
+  sku_snapshot?: string;
+  is_custom_item?: 0 | 1;
   product_name_snapshot: string;
   category_snapshot: string;
   qty: number;
+  base_price_snapshot?: number;
+  discount_amount_snapshot?: number;
   sell_price_snapshot: number;
   subtotal: number;
 }
@@ -186,13 +423,37 @@ export interface PublicReceipt {
   invoice_number: string;
   created_at: number;
   status: TransactionStatus;
+  order_type?: OrderType;
   payment_method: PaymentMethod;
   payment_reference: string | null;
+  subtotal_before_discount?: number | null;
+  discount_amount?: number;
+  discount_id?: string | null;
   total_amount: number;
   cash_received: number | null;
   change_amount: number | null;
   customer_name_snapshot: string | null;
   customer_phone_snapshot: string | null;
+  customer_membership_snapshot?: MembershipType | null;
   cashier_name?: string;
   items: PublicReceiptItem[];
+}
+
+export function calculateOrderDurationMinutes(
+  createdAt: number,
+  completedAt?: number | null
+): number {
+  if (!completedAt || completedAt < createdAt) return 0;
+  return Math.max(1, Math.round((completedAt - createdAt) / 60000));
+}
+
+export function formatOrderDuration(
+  createdAt: number,
+  completedAt?: number | null
+): string {
+  if (!completedAt || completedAt < createdAt) return 'Sedang diproses';
+  const diffMs = completedAt - createdAt;
+  const minutes = Math.floor(diffMs / 60000);
+  if (minutes < 1) return '< 1 menit';
+  return `${minutes} menit`;
 }

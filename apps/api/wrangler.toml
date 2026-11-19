@@ -3,8 +3,24 @@ main = "src/index.ts"
 compatibility_date = "2024-11-01"
 compatibility_flags = ["nodejs_compat"]
 
+[vars]
+NOTIFICATION_PROVIDER = "mock"
+NODE_ENV = "development"
+
 [[d1_databases]]
 binding = "DB"
 database_name = "koncoku-pos-db"
 database_id = "local-d1-koncoku-pos"
 migrations_dir = "migrations"
+
+[[r2_buckets]]
+binding = "BUCKET"
+bucket_name = "koncoku-pos-assets"
+
+# Set production secrets via `wrangler secret put` (or `.dev.vars` locally):
+# SYSTEM_SECRET
+# TELEGRAM_BOT_TOKEN
+# TELEGRAM_OWNER_CHAT_ID
+# WA_GATEWAY_URL
+# WA_API_KEY
+# R2_PUBLIC_BASE_URL

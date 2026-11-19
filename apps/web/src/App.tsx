@@ -2,9 +2,17 @@ import React, { useState, useEffect } from 'react';
 import { PosPage } from './pages/PosPage';
 import { PublicReceiptPage } from './pages/PublicReceiptPage';
 import { OwnerVoidApprovePage } from './pages/OwnerVoidApprovePage';
+import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
+import { OrderHistoryPage } from './pages/OrderHistoryPage';
+import { SuccessReceiptModal } from './components/pos/SuccessReceiptModal';
 
-export const App: React.FC = () => {
+export interface AppProps {
+  initialPath?: string;
+}
+
+export const App: React.FC<AppProps> = ({ initialPath }) => {
   const [currentPath, setCurrentPath] = useState<string>(() => {
+    if (initialPath) return initialPath;
     return typeof window !== 'undefined' ? window.location.pathname : '/';
   });
 
@@ -28,8 +36,28 @@ export const App: React.FC = () => {
     return <OwnerVoidApprovePage />;
   }
 
-  // 3. Default Cashier Screen: PosPage
-  return <PosPage />;
+  // 3. Owner Back-Office Dashboard: /owner or /admin
+  if (currentPath.startsWith('/owner') || currentPath.startsWith('/admin')) {
+    return <OwnerDashboardPage />;
+  }
+
+  // 4. Kitchen / Bar Active Queue & Main Audit Log: /history or /orders
+  if (currentPath.startsWith('/history') || currentPath.startsWith('/orders')) {
+    return (
+      <>
+        <OrderHistoryPage />
+        <SuccessReceiptModal />
+      </>
+    );
+  }
+
+  // 5. Default Cashier Screen: PosPage
+  return (
+    <>
+      <PosPage />
+      <SuccessReceiptModal />
+    </>
+  );
 };
 
 export default App;

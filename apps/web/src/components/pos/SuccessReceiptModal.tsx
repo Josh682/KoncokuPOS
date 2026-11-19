@@ -98,11 +98,33 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             </span>
           </div>
 
+          {receipt.order_type && (
+            <div className="flex justify-between">
+              <span>Tipe Pesanan</span>
+              <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-bold text-stone-800">
+                {receipt.order_type === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
+              </span>
+            </div>
+          )}
+
           {receipt.customer_name_snapshot && (
             <div className="flex justify-between">
               <span>Pelanggan</span>
-              <span className="font-medium text-stone-900">
-                {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
+              <span className="font-medium text-stone-900 flex items-center gap-1.5">
+                <span>
+                  {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
+                </span>
+                {receipt.customer_membership_snapshot && (
+                  <span
+                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                      receipt.customer_membership_snapshot === 'KOMPENI'
+                        ? 'bg-indigo-100 text-indigo-800'
+                        : 'bg-amber-100 text-amber-800'
+                    }`}
+                  >
+                    {receipt.customer_membership_snapshot}
+                  </span>
+                )}
               </span>
             </div>
           )}
@@ -118,19 +140,58 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
 
         {/* Items List */}
         <div className="mt-3 max-h-36 overflow-y-auto rounded-lg bg-stone-50 p-2.5 border border-stone-100 divide-y divide-stone-200/60">
-          {receipt.items.map((item, idx) => (
-            <div key={idx} className="flex justify-between py-1 text-xs text-stone-800">
-              <div className="truncate pr-2">
-                <span className="font-medium">{item.product_name_snapshot}</span>
-                <span className="text-stone-600 ml-1">x{item.qty}</span>
+          {receipt.items.map((item, idx) => {
+            const isCustom = item.is_custom_item === 1 || item.sku_snapshot === 'CUSTOM';
+            const hasItemDiscount = (item.discount_amount_snapshot ?? 0) > 0;
+            const grossItemTotal =
+              item.base_price_snapshot !== undefined
+                ? Math.round(item.base_price_snapshot * item.qty)
+                : item.subtotal + (item.discount_amount_snapshot ?? 0);
+
+            return (
+              <div key={idx} className="flex justify-between py-1 text-xs text-stone-800">
+                <div className="truncate pr-2">
+                  {isCustom && (
+                    <span className="mr-1 rounded bg-amber-600 px-1 py-0.5 text-[9px] font-black text-white">
+                      CUSTOM
+                    </span>
+                  )}
+                  <span className="font-medium">{item.product_name_snapshot}</span>
+                  <span className="text-stone-600 ml-1">x{item.qty}</span>
+                </div>
+                <div className="shrink-0 text-right">
+                  {hasItemDiscount && (
+                    <span className="mr-1.5 text-[10px] text-stone-400 line-through">
+                      {formatRupiah(grossItemTotal)}
+                    </span>
+                  )}
+                  <span className="font-semibold">{formatRupiah(item.subtotal)}</span>
+                </div>
               </div>
-              <span className="font-semibold shrink-0">{formatRupiah(item.subtotal)}</span>
-            </div>
-          ))}
+            );
+          })}
         </div>
 
         {/* Financial Calculation */}
         <div className="mt-3 space-y-1 border-t border-stone-100 pt-2.5 text-xs">
+          {(receipt.discount_amount ?? 0) > 0 && (
+            <>
+              <div className="flex justify-between text-stone-600">
+                <span>Subtotal Awal</span>
+                <span>
+                  {formatRupiah(
+                    receipt.subtotal_before_discount ??
+                      receipt.total_amount + (receipt.discount_amount ?? 0)
+                  )}
+                </span>
+              </div>
+              <div className="flex justify-between font-semibold text-rose-700">
+                <span>Total Diskon</span>
+                <span>-{formatRupiah(receipt.discount_amount ?? 0)}</span>
+              </div>
+            </>
+          )}
+
           <div className="flex justify-between font-bold text-stone-900 text-sm">
             <span>Total Bayar</span>
             <span>{formatRupiah(receipt.total_amount)}</span>
@@ -182,14 +243,37 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             <span>Kirim ke WA Pelanggan (Enter)</span>
           </button>
 
-          {/* Secondary Action: Transaksi Baru */}
+          {/* Tutup Struk & Lihat Antrean */}
+          <button
+            type="button"
+            data-testid="view-history-receipt-button"
+            onClick={() => {
+              resetCheckout();
+              if (typeof window !== 'undefined') {
+                window.history.pushState({}, '', '/history');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
+            className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-amber-950 hover:bg-amber-400 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-xs"
+          >
+            <span>🕒</span>
+            <span>Tutup Struk &amp; Lihat Antrean Pesanan</span>
+          </button>
+
+          {/* Transaksi Baru (Kembali ke Layar Kasir) */}
           <button
             type="button"
             data-testid="new-transaction-button"
-            onClick={resetCheckout}
+            onClick={() => {
+              resetCheckout();
+              if (typeof window !== 'undefined') {
+                window.history.pushState({}, '', '/');
+                window.dispatchEvent(new PopStateEvent('popstate'));
+              }
+            }}
             className="w-full rounded-xl border border-stone-300 bg-white py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 active:scale-[0.99] transition-all"
           >
-            Transaksi Baru (Esc)
+            Transaksi Baru (Kembali ke Layar Kasir) (Esc)
           </button>
         </div>
       </div>

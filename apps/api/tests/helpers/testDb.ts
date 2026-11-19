@@ -1,7 +1,7 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 import { createRequire } from 'node:module';
-import fs from 'node:fs';
 import path from 'node:path';
+import { applyMigrations } from '../../../../scripts/lib/applyMigrations';
 
 const require = createRequire(import.meta.url);
 const { DatabaseSync } = require('node:sqlite');
@@ -15,14 +15,8 @@ export function createTestDb(): TestD1Database {
   const sqlite = new DatabaseSync(':memory:');
   sqlite.exec('PRAGMA foreign_keys = ON;');
 
-  const schemaPath = path.resolve(__dirname, '../../migrations/0001_init_schema.sql');
-  const seedPath = path.resolve(__dirname, '../../migrations/seed.sql');
-
-  const schemaSql = fs.readFileSync(schemaPath, 'utf8');
-  const seedSql = fs.readFileSync(seedPath, 'utf8');
-
-  sqlite.exec(schemaSql);
-  sqlite.exec(seedSql);
+  const migrationsDir = path.resolve(__dirname, '../../migrations');
+  applyMigrations(sqlite, { migrationsDir, seed: true });
 
   const d1: D1Database = {
     prepare(query: string) {

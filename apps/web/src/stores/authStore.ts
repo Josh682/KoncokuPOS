@@ -1,5 +1,5 @@
 /**
- * Cashier Authentication Store
+ * Cashier & Owner Authentication Store
  * References:
  * - docs/ARCHITECTURE.md (Section 4)
  * - docs/specs/01-schema-and-dexie.md
@@ -15,7 +15,7 @@ export interface AuthState {
   isLoading: boolean;
   error: string | null;
 
-  loginWithPin: (pin: string, repo?: IPosRepository) => Promise<void>;
+  login: (username: string, password: string, repo?: IPosRepository) => Promise<void>;
   logout: () => void;
   resetError: () => void;
 }
@@ -31,10 +31,10 @@ export const useAuthStore = create<AuthState>((set) => {
     isLoading: false,
     error: null,
 
-    loginWithPin: async (pin: string, repo: IPosRepository = posRepository) => {
+    login: async (username: string, password: string, repo: IPosRepository = posRepository) => {
       set({ isLoading: true, error: null });
       try {
-        const { token, user } = await repo.loginWithPin(pin);
+        const { token, user } = await repo.login(username, password);
         set({
           user,
           token,
@@ -43,7 +43,7 @@ export const useAuthStore = create<AuthState>((set) => {
           error: null,
         });
       } catch (err: unknown) {
-        const message = (err as Error)?.message || 'PIN tidak valid';
+        const message = (err as Error)?.message || 'Username atau password salah';
         set({
           isLoading: false,
           error: message,

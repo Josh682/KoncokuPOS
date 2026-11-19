@@ -4,3 +4,7 @@ dist/
 coverage/
 *.log
 .DS_Store
+*.db
+*.db-wal
+*.db-shm
+.dev.vars

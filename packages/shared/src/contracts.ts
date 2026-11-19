@@ -16,9 +16,28 @@ export const InventoryTypeSchema = z.enum(['TRACKED_STOCK', 'AVAILABILITY_ONLY']
 export const PaymentMethodSchema = z.enum(['QRIS', 'CASH', 'TRANSFER']);
 export const UserRoleSchema = z.enum(['OWNER', 'CASHIER']);
 export const TransactionStatusSchema = z.enum(['COMPLETED', 'VOID_PENDING', 'VOIDED']);
+export const OrderStatusSchema = z.enum(['PROCESSING', 'COMPLETED']);
 export const VoidRequestStatusSchema = z.enum(['PENDING', 'APPROVED', 'EXPIRED', 'REJECTED']);
 export const VoidApprovalTypeSchema = z.enum(['OTP_ENTRY', 'ONE_CLICK_LINK']);
 export const InventoryChangeTypeSchema = z.enum(['SALE', 'VOID_RETURN', 'RESTOCK', 'OPNAME_ADJUST']);
+
+export const BeverageTemperatureSchema = z.enum(['HOT', 'ICE']);
+export const SugarLevelSchema = z.enum(['NO', 'LOW', 'NORMAL']);
+export const IceLevelSchema = z.enum(['NO', 'LOW', 'NORMAL']);
+
+export const MembershipTypeSchema = z.enum(['KONCO', 'KOMPENI']);
+export const OrderTypeSchema = z.enum(['DINE_IN', 'TAKEAWAY']);
+export const DiscountScopeSchema = z.enum(['PRODUCT', 'CART']);
+export const DiscountTypeSchema = z.enum(['FIXED', 'PERCENTAGE']);
+export const AnalyticsPeriodSchema = z.enum(['WEEKLY', 'MONTHLY', 'YEARLY']);
+export const ExpenseCategorySchema = z.enum(['OPERATIONAL', 'SUPPLIES', 'OTHER']);
+
+export const ItemCustomizationSchema = z.object({
+  temperature: BeverageTemperatureSchema.optional(),
+  sugar_level: SugarLevelSchema.optional(),
+  ice_level: IceLevelSchema.optional(),
+  notes: z.string().max(255).optional(),
+});
 
 // 2. Base Validators
 // UUIDv7 validator
@@ -57,19 +76,62 @@ export const IndonesianPhoneSchema = z
     message: 'Nomor WhatsApp harus valid (format 08xx atau 628xx)',
   });
 
-// 3. Auth Schemas
+// 3. Auth & Cashier Management Schemas
+export const UsernameSchema = z
+  .string({ required_error: 'Username wajib diisi' })
+  .trim()
+  .toLowerCase()
+  .regex(
+    /^[a-z0-9._]{3,50}$/,
+    'Username harus 3–50 karakter berupa huruf kecil, angka, titik, atau underscore'
+  );
+
+export const CashierPasswordSchema = z
+  .string({ required_error: 'Password kasir wajib diisi' })
+  .regex(/^\d{4}$/, 'Password kasir wajib berupa 4 digit angka');
+
+export const LoginPasswordSchema = z
+  .string({ required_error: 'Password wajib diisi' })
+  .min(4, 'Password minimal 4 karakter')
+  .max(128, 'Password maksimal 128 karakter');
+
 export const LoginRequestSchema = z.object({
-  userId: z.string().min(1, 'User ID wajib diisi').optional(),
-  pin: z.string().regex(/^\d{6}$/, 'PIN harus berupa 6 digit angka'),
+  username: UsernameSchema,
+  password: LoginPasswordSchema,
 });
 
 export const LoginResponseSchema = z.object({
   token: z.string(),
   user: z.object({
     id: z.string(),
+    username: z.string(),
     name: z.string(),
     role: UserRoleSchema,
   }),
+});
+
+export const AdminCreateUserSchema = z.object({
+  username: UsernameSchema,
+  password: CashierPasswordSchema,
+  name: z.string().trim().min(1, 'Nama kasir wajib diisi').max(100),
+});
+
+export const AdminUpdateUserSchema = z
+  .object({
+    username: UsernameSchema.optional(),
+    password: CashierPasswordSchema.optional(),
+    name: z.string().trim().min(1, 'Nama kasir wajib diisi').max(100).optional(),
+    is_active: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .refine(
+    (data) => Object.values(data).some((v) => v !== undefined),
+    { message: 'Minimal satu field wajib diisi untuk pembaruan akun kasir' }
+  );
+
+export const AttendanceQuerySchema = z.object({
+  from: z.coerce.number().int().optional(),
+  to: z.coerce.number().int().optional(),
+  user_id: z.string().optional(),
 });
 
 // 4. Catalog Sync Schemas
@@ -95,73 +157,135 @@ export const LocalCustomerSchema = z.object({
   id: z.string(),
   phone: z.string().regex(/^628\d{7,12}$/),
   name: z.string(),
+  membership_type: MembershipTypeSchema.optional(),
   visit_count: z.number().int().nonnegative(),
   last_visit_at: z.number().int(),
+});
+
+export const LocalDiscountSchema = z.object({
+  id: z.string(),
+  name: z.string(),
+  scope: DiscountScopeSchema,
+  product_id: z.string().nullable(),
+  discount_type: DiscountTypeSchema,
+  discount_value: RupiahCurrencySchema.refine((v) => v > 0, {
+    message: 'Nilai diskon harus lebih besar dari 0',
+  }),
+  start_at: z.number().int(),
+  end_at: z.number().int(),
+  is_active: z.union([z.literal(0), z.literal(1)]),
 });
 
 export const CatalogSyncResponseSchema = z.object({
   version: z.number().int().nonnegative(),
   products: z.array(LocalProductSchema),
   customers: z.array(LocalCustomerSchema),
+  discounts: z.array(LocalDiscountSchema).optional(),
 });
 
 // 5. Transaction & Checkout Schemas
+export const QrisReferenceSchema = z
+  .string({ required_error: '4 digit terakhir kode referensi QRIS wajib diisi' })
+  .trim()
+  .regex(/^\d{4}$/, 'Wajib mengisi tepat 4 digit angka terakhir kode referensi QRIS');
+
 export const CartItemInputSchema = z.object({
   product_id: z.string().min(1, 'Product ID wajib diisi'),
   qty: z.number().positive('Jumlah pembelian (qty) harus lebih besar dari 0'),
+  notes: z.string().max(255).optional(),
 });
 
+export const CustomCartItemInputSchema = z.object({
+  is_custom_item: z.literal(true),
+  custom_name: z.string().trim().min(1, 'Nama menu custom wajib diisi').max(100),
+  custom_price: RupiahCurrencySchema.refine((v) => v > 0, {
+    message: 'Harga menu custom harus lebih besar dari 0',
+  }),
+  qty: z.number().positive('Jumlah pembelian (qty) harus lebih besar dari 0'),
+  notes: z.string().max(255).optional(),
+});
+
+export const CheckoutCartItemInputSchema = z.union([
+  CustomCartItemInputSchema,
+  CartItemInputSchema,
+]);
+
 export const CustomerInputSchema = z.object({
-  phone: IndonesianPhoneSchema,
+  phone: IndonesianPhoneSchema.optional()
+    .or(z.literal(''))
+    .nullable()
+    .transform((val) => (val ? val : undefined)),
   name: z.string().trim().min(1, 'Nama pelanggan wajib diisi').max(100),
+  membership_type: MembershipTypeSchema.default('KONCO'),
 });
 
 export const CreateTransactionSchema = z
   .object({
     idempotency_key: UUIDv7Schema,
+    order_type: OrderTypeSchema.default('DINE_IN'),
     payment_method: PaymentMethodSchema,
-    payment_reference: z.string().max(100).optional(),
+    payment_reference: z.string().trim().max(100).optional(),
     cash_received: RupiahCurrencySchema.optional(),
+    discount_id: z.string().nullable().optional(),
     customer: CustomerInputSchema.optional(),
-    items: z.array(CartItemInputSchema).min(1, 'Keranjang tidak boleh kosong'),
+    items: z.array(CheckoutCartItemInputSchema).min(1, 'Keranjang tidak boleh kosong'),
   })
-  .refine(
-    (data) => {
-      if (data.payment_method === 'CASH' && data.cash_received === undefined) {
-        return false;
-      }
-      return true;
-    },
-    {
-      message: 'Uang tunai diterima (cash_received) wajib diisi untuk metode CASH',
-      path: ['cash_received'],
+  .superRefine((data, ctx) => {
+    if (data.payment_method === 'CASH' && data.cash_received === undefined) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Uang tunai diterima (cash_received) wajib diisi untuk metode CASH',
+        path: ['cash_received'],
+      });
     }
-  );
+    if (data.payment_method === 'QRIS') {
+      const refCheck = QrisReferenceSchema.safeParse(data.payment_reference);
+      if (!refCheck.success) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message:
+            refCheck.error.errors[0]?.message ||
+            'Wajib mengisi tepat 4 digit angka terakhir kode referensi QRIS',
+          path: ['payment_reference'],
+        });
+      }
+    }
+  });
 
 // Alias required by spec
 export const CheckoutRequestSchema = CreateTransactionSchema;
 
 // 6. Public Receipt Schemas (Strictly NO HPP / cost_price)
 export const PublicReceiptItemSchema = z.object({
-  product_id: z.string(),
+  product_id: z.string().nullable(),
+  sku_snapshot: z.string().optional(),
+  is_custom_item: z.union([z.literal(0), z.literal(1)]).optional(),
   product_name_snapshot: z.string(),
   category_snapshot: z.string(),
   qty: z.number().positive(),
+  base_price_snapshot: RupiahCurrencySchema.optional(),
+  discount_amount_snapshot: RupiahCurrencySchema.optional(),
   sell_price_snapshot: RupiahCurrencySchema,
   subtotal: RupiahCurrencySchema,
+  notes: z.string().optional(),
 });
 
 export const PublicReceiptSchema = z.object({
   invoice_number: z.string(),
   created_at: z.number().int(),
   status: TransactionStatusSchema,
+  order_type: OrderTypeSchema.optional(),
   payment_method: PaymentMethodSchema,
   payment_reference: z.string().nullable().optional(),
+  subtotal_before_discount: RupiahCurrencySchema.nullable().optional(),
+  discount_amount: RupiahCurrencySchema.optional(),
+  discount_id: z.string().nullable().optional(),
   total_amount: RupiahCurrencySchema,
   cash_received: RupiahCurrencySchema.nullable().optional(),
   change_amount: RupiahCurrencySchema.nullable().optional(),
   customer_name_snapshot: z.string().nullable().optional(),
   customer_phone_snapshot: z.string().nullable().optional(),
+  customer_membership_snapshot: MembershipTypeSchema.nullable().optional(),
   cashier_name: z.string().optional(),
   items: z.array(PublicReceiptItemSchema).min(1),
 });
@@ -214,6 +338,7 @@ export const TransactionListItemSchema = z.object({
   invoice_number: z.string(),
   created_at: z.number().int(),
   status: TransactionStatusSchema,
+  order_type: OrderTypeSchema.optional().default('DINE_IN'),
   payment_method: PaymentMethodSchema,
   total_amount: RupiahCurrencySchema,
   cash_received: RupiahCurrencySchema.nullable().optional(),
@@ -221,7 +346,11 @@ export const TransactionListItemSchema = z.object({
   cashier_name: z.string(),
   customer_name_snapshot: z.string().nullable().optional(),
   customer_phone_snapshot: z.string().nullable().optional(),
+  customer_membership_snapshot: MembershipTypeSchema.nullable().optional(),
   items_count: z.number().int(),
+  order_status: OrderStatusSchema.optional().default('PROCESSING'),
+  order_completed_at: z.number().int().nullable().optional(),
+  items_summary: z.string().nullable().optional(),
   voided_at: z.number().int().nullable().optional(),
   void_reason: z.string().nullable().optional(),
   void_approved_by: VoidApprovalTypeSchema.nullable().optional(),
@@ -248,7 +377,158 @@ export function buildCustomerWhatsAppUrl(params: {
   return `https://wa.me/?text=${encodedText}`;
 }
 
-// 8. API Standard Error Schema
+// 8. Admin Schemas (Owner Only)
+export const AdminCreateProductSchema = z.object({
+  sku: z.string().trim().min(1, 'SKU wajib diisi').max(50),
+  name: z.string().trim().min(1, 'Nama produk wajib diisi').max(100),
+  category: ProductCategorySchema,
+  inventory_type: InventoryTypeSchema,
+  sell_price: RupiahCurrencySchema,
+  cost_price: RupiahCurrencySchema,
+  unit: z.string().trim().min(1, 'Satuan unit wajib diisi').default('pcs'),
+  stock_qty: z.number().nonnegative('Stok awal tidak boleh negatif').default(0),
+  is_available: z.union([z.literal(0), z.literal(1)]).default(1),
+  image_url: z.string().nullable().optional(),
+});
+
+export const AdminUpdateProductSchema = z.object({
+  sku: z.string().trim().min(1, 'SKU wajib diisi').max(50).optional(),
+  name: z.string().trim().min(1, 'Nama produk wajib diisi').max(100).optional(),
+  category: ProductCategorySchema.optional(),
+  inventory_type: InventoryTypeSchema.optional(),
+  sell_price: RupiahCurrencySchema.optional(),
+  cost_price: RupiahCurrencySchema.optional(),
+  unit: z.string().trim().min(1, 'Satuan unit wajib diisi').optional(),
+  stock_qty: z.number().nonnegative().optional(),
+  is_available: z.union([z.literal(0), z.literal(1)]).optional(),
+  image_url: z.string().nullable().optional(),
+});
+
+export const AdminInventoryAdjustSchema = z.object({
+  product_id: z.string().min(1, 'Product ID wajib diisi'),
+  change_type: z.enum(['RESTOCK', 'OPNAME_ADJUST']),
+  amount: z.number({ required_error: 'Jumlah perubahan atau stok fisik wajib diisi' }),
+  notes: z.string().trim().max(255).optional(),
+});
+
+export const AdminReportSummaryQuerySchema = z.object({
+  from: z.union([z.string(), z.number()]).optional(),
+  to: z.union([z.string(), z.number()]).optional(),
+});
+
+// 8b. Shift Menu Availability Schema (Cashier & Owner)
+export const ShiftAvailabilityUpdateSchema = z.object({
+  is_available: z.union([z.literal(0), z.literal(1)]),
+  stock_qty: z.number().nonnegative('Stok tidak boleh negatif').optional(),
+  notes: z.string().trim().max(255).optional(),
+});
+
+// 8c. v2 Feature Schemas (Discounts, Expenses, Bulk Import, Analytics & Raw Export)
+export const AdminDiscountSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Nama diskon wajib diisi').max(100),
+    scope: DiscountScopeSchema,
+    product_id: z.string().nullable().optional(),
+    discount_type: DiscountTypeSchema,
+    discount_value: RupiahCurrencySchema.refine((v) => v > 0, {
+      message: 'Nilai diskon harus lebih besar dari 0',
+    }),
+    start_at: z.number().int(),
+    end_at: z.number().int(),
+    is_active: z.union([z.literal(0), z.literal(1)]).default(1),
+  })
+  .superRefine((data, ctx) => {
+    if (data.scope === 'PRODUCT' && !data.product_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Product ID wajib diisi untuk diskon per menu',
+        path: ['product_id'],
+      });
+    }
+    if (data.scope === 'CART' && data.product_id) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Product ID harus kosong untuk diskon per keranjang',
+        path: ['product_id'],
+      });
+    }
+    if (data.discount_type === 'PERCENTAGE' && data.discount_value > 100) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Persentase diskon maksimal 100%',
+        path: ['discount_value'],
+      });
+    }
+    if (data.end_at <= data.start_at) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Waktu berakhir diskon harus setelah waktu mulai',
+        path: ['end_at'],
+      });
+    }
+  });
+
+export const AdminUpdateDiscountSchema = z
+  .object({
+    name: z.string().trim().min(1, 'Nama diskon wajib diisi').max(100).optional(),
+    scope: DiscountScopeSchema.optional(),
+    product_id: z.string().nullable().optional(),
+    discount_type: DiscountTypeSchema.optional(),
+    discount_value: RupiahCurrencySchema.refine((v) => v > 0, {
+      message: 'Nilai diskon harus lebih besar dari 0',
+    }).optional(),
+    start_at: z.number().int().optional(),
+    end_at: z.number().int().optional(),
+    is_active: z.union([z.literal(0), z.literal(1)]).optional(),
+  })
+  .refine((data) => Object.values(data).some((v) => v !== undefined), {
+    message: 'Minimal satu field wajib diisi untuk memperbarui diskon',
+  });
+
+export const CreateExpenseSchema = z.object({
+  idempotency_key: UUIDv7Schema,
+  description: z.string().trim().min(3, 'Keterangan belanja minimal 3 karakter').max(255),
+  category: ExpenseCategorySchema.default('OPERATIONAL'),
+  amount: RupiahCurrencySchema.refine((v) => v > 0, {
+    message: 'Nominal pengeluaran harus lebih besar dari 0',
+  }),
+  payment_method: PaymentMethodSchema.default('CASH'),
+});
+
+export const AdminBulkImportProductItemSchema = z.object({
+  sku: z.string().trim().min(1, 'SKU wajib diisi').max(50),
+  name: z.string().trim().min(1, 'Nama item wajib diisi').max(100),
+  category: ProductCategorySchema,
+  inventory_type: InventoryTypeSchema,
+  cost_price: RupiahCurrencySchema,
+  sell_price: RupiahCurrencySchema,
+  image_url: z.string().trim().min(1).max(500).nullable().optional(),
+});
+
+export const AdminBulkImportProductsSchema = z.object({
+  items: z.array(AdminBulkImportProductItemSchema).min(1, 'Minimal 1 baris menu untuk diimpor'),
+});
+
+export const AnalyticsFilterQuerySchema = z.object({
+  period: AnalyticsPeriodSchema.default('WEEKLY'),
+  category: z.union([ProductCategorySchema, z.literal('ALL')]).default('ALL'),
+  product_id: z.string().default('ALL'),
+});
+
+export const RawExportRowSchema = z.object({
+  transaction_datetime: z.string(),
+  sku: z.string(),
+  item_name: z.string(),
+  qty: z.number().positive(),
+  sales_amount: RupiahCurrencySchema,
+  hpp_amount: RupiahCurrencySchema,
+  net_margin: z.number().int(),
+  customer_name: z.string(),
+  membership_type: z.string(),
+  transaction_id: z.string(),
+});
+
+// 9. API Standard Error Schema
 export const ApiErrorResponseSchema = z.object({
   error: z.object({
     code: z.string(),
@@ -260,12 +540,17 @@ export const ApiErrorResponseSchema = z.object({
 // Inferred Types
 export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type LoginResponse = z.infer<typeof LoginResponseSchema>;
+export type AdminCreateUserInput = z.infer<typeof AdminCreateUserSchema>;
+export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserSchema>;
+export type AttendanceQuery = z.infer<typeof AttendanceQuerySchema>;
 export type CatalogSyncQuery = z.infer<typeof CatalogSyncQuerySchema>;
 export type CatalogSyncResponse = z.infer<typeof CatalogSyncResponseSchema>;
 export type CartItemInput = z.infer<typeof CartItemInputSchema>;
-export type CustomerInput = z.infer<typeof CustomerInputSchema>;
-export type CreateTransactionInput = z.infer<typeof CreateTransactionSchema>;
-export type CheckoutRequestInput = z.infer<typeof CheckoutRequestSchema>;
+export type CustomCartItemInput = z.infer<typeof CustomCartItemInputSchema>;
+export type CheckoutCartItemInput = z.infer<typeof CheckoutCartItemInputSchema>;
+export type CustomerInput = z.input<typeof CustomerInputSchema>;
+export type CreateTransactionInput = z.input<typeof CreateTransactionSchema>;
+export type CheckoutRequestInput = z.input<typeof CheckoutRequestSchema>;
 export type PublicReceiptItemData = z.infer<typeof PublicReceiptItemSchema>;
 export type PublicReceiptData = z.infer<typeof PublicReceiptSchema>;
 export type CreateVoidRequestInput = z.infer<typeof CreateVoidRequestSchema>;
@@ -274,5 +559,21 @@ export type VerifyVoidOtpInput = z.infer<typeof VerifyVoidOtpSchema>;
 export type ApproveOneClickVoidInput = z.infer<typeof ApproveOneClickVoidSchema>;
 export type VoidStatusResponse = z.infer<typeof VoidStatusResponseSchema>;
 export type VoidApproveInfoResponse = z.infer<typeof VoidApproveInfoResponseSchema>;
-export type TransactionListItem = z.infer<typeof TransactionListItemSchema>;
+export type TransactionListItem = z.input<typeof TransactionListItemSchema>;
+
+export function isCustomCartItem(item: CheckoutCartItemInput): item is CustomCartItemInput {
+  return 'is_custom_item' in item && item.is_custom_item === true;
+}
+export type AdminCreateProductInput = z.infer<typeof AdminCreateProductSchema>;
+export type AdminUpdateProductInput = z.infer<typeof AdminUpdateProductSchema>;
+export type AdminInventoryAdjustInput = z.infer<typeof AdminInventoryAdjustSchema>;
+export type AdminReportSummaryQuery = z.infer<typeof AdminReportSummaryQuerySchema>;
+export type ShiftAvailabilityUpdateInput = z.infer<typeof ShiftAvailabilityUpdateSchema>;
+export type AdminDiscountInput = z.infer<typeof AdminDiscountSchema>;
+export type AdminUpdateDiscountInput = z.infer<typeof AdminUpdateDiscountSchema>;
+export type CreateExpenseInput = z.input<typeof CreateExpenseSchema>;
+export type AdminBulkImportProductItem = z.infer<typeof AdminBulkImportProductItemSchema>;
+export type AdminBulkImportProductsInput = z.infer<typeof AdminBulkImportProductsSchema>;
+export type AnalyticsFilterQuery = z.input<typeof AnalyticsFilterQuerySchema>;
+export type RawExportRow = z.infer<typeof RawExportRowSchema>;
 export type ApiErrorResponse = z.infer<typeof ApiErrorResponseSchema>;

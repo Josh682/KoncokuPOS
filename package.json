@@ -7,6 +7,9 @@
     "apps/*"
   ],
   "scripts": {
+    "dev": "node scripts/dev.mjs",
+    "dev:web": "npm run --workspace=@koncoku/web dev",
+    "dev:api": "npm run --workspace=@koncoku/api dev",
     "typecheck": "npm run --workspaces --if-present typecheck",
     "test": "vitest run",
     "lint": "eslint .",

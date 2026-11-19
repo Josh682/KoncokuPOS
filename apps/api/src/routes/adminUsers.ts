@@ -1,0 +1,312 @@
+import { Hono } from 'hono';
+import {
+  AdminCreateUserSchema,
+  AdminUpdateUserSchema,
+  AttendanceQuerySchema,
+  hashPassword,
+  generateUUIDv7,
+  type PublicUser,
+  type AttendanceLogEntity,
+} from '@koncoku/shared';
+import type { AppContext } from '../types';
+import { errorResponse } from '../utils/errors';
+
+export const adminUsersRouter = new Hono<AppContext>();
+
+/**
+ * GET /api/admin/users
+ * Lists all CASHIER accounts (with last_login_at from attendance_logs). Never exposes password_hash/pin_hash.
+ */
+adminUsersRouter.get('/users', async (c) => {
+  const result = await c.env.DB
+    .prepare(
+      `SELECT u.id, u.username, u.name, u.role, u.is_active, u.created_at,
+              (SELECT MAX(a.login_at) FROM attendance_logs a WHERE a.user_id = u.id) as last_login_at
+       FROM users u
+       WHERE u.role = 'CASHIER'
+       ORDER BY u.is_active DESC, u.created_at DESC`
+    )
+    .all<PublicUser>();
+
+  return c.json({
+    users: result.results || [],
+  });
+});
+
+/**
+ * POST /api/admin/users
+ * Creates a new CASHIER account (4-digit numeric password). OWNER-only.
+ */
+adminUsersRouter.post('/users', async (c) => {
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return errorResponse(c, 400, 'VALIDATION_ERROR', 'Format JSON request tidak valid');
+  }
+
+  const parsed = AdminCreateUserSchema.safeParse(body);
+  if (!parsed.success) {
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.errors[0]?.message || 'Data akun kasir tidak valid',
+      parsed.error.flatten().fieldErrors
+    );
+  }
+
+  const { username, password, name } = parsed.data;
+
+  const existing = await c.env.DB
+    .prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE')
+    .bind(username)
+    .first<{ id: string }>();
+
+  if (existing) {
+    return errorResponse(
+      c,
+      409,
+      'USERNAME_ALREADY_EXISTS',
+      `Username '${username}' sudah digunakan oleh akun lain`,
+      { username }
+    );
+  }
+
+  const now = Date.now();
+  const id = generateUUIDv7();
+  const passwordHash = await hashPassword(password);
+
+  await c.env.DB
+    .prepare(
+      `INSERT INTO users (id, username, name, role, password_hash, pin_hash, is_active, created_at)
+       VALUES (?, ?, ?, 'CASHIER', ?, '', 1, ?)`
+    )
+    .bind(id, username, name, passwordHash, now)
+    .run();
+
+  const createdUser: PublicUser = {
+    id,
+    username,
+    name,
+    role: 'CASHIER',
+    is_active: 1,
+    created_at: now,
+    last_login_at: null,
+  };
+
+  return c.json({ user: createdUser }, 201);
+});
+
+/**
+ * PATCH /api/admin/users/:id
+ * Updates a CASHIER account (username, name, 4-digit password, is_active). Rejects OWNER targets.
+ */
+adminUsersRouter.patch('/users/:id', async (c) => {
+  const userId = c.req.param('id');
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return errorResponse(c, 400, 'VALIDATION_ERROR', 'Format JSON request tidak valid');
+  }
+
+  const parsed = AdminUpdateUserSchema.safeParse(body);
+  if (!parsed.success) {
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.errors[0]?.message || 'Data pembaruan kasir tidak valid',
+      parsed.error.flatten().fieldErrors
+    );
+  }
+
+  const existing = await c.env.DB
+    .prepare(
+      `SELECT id, username, name, role, password_hash, is_active, created_at
+       FROM users
+       WHERE id = ? AND role = 'CASHIER'`
+    )
+    .bind(userId)
+    .first<{
+      id: string;
+      username: string;
+      name: string;
+      role: 'CASHIER';
+      password_hash: string;
+      is_active: 0 | 1;
+      created_at: number;
+    }>();
+
+  if (!existing) {
+    return errorResponse(c, 404, 'USER_NOT_FOUND', 'Akun kasir tidak ditemukan', { user_id: userId });
+  }
+
+  const data = parsed.data;
+  const nextUsername = data.username ?? existing.username;
+  const nextName = data.name ?? existing.name;
+  const nextIsActive = data.is_active ?? existing.is_active;
+
+  if (data.username && data.username !== existing.username) {
+    const conflict = await c.env.DB
+      .prepare('SELECT id FROM users WHERE username = ? COLLATE NOCASE AND id != ?')
+      .bind(data.username, userId)
+      .first<{ id: string }>();
+
+    if (conflict) {
+      return errorResponse(
+        c,
+        409,
+        'USERNAME_ALREADY_EXISTS',
+        `Username '${data.username}' sudah digunakan oleh akun lain`,
+        { username: data.username }
+      );
+    }
+  }
+
+  const nextPasswordHash = data.password
+    ? await hashPassword(data.password)
+    : existing.password_hash;
+
+  await c.env.DB
+    .prepare(
+      `UPDATE users
+       SET username = ?, name = ?, password_hash = ?, is_active = ?
+       WHERE id = ? AND role = 'CASHIER'`
+    )
+    .bind(nextUsername, nextName, nextPasswordHash, nextIsActive, userId)
+    .run();
+
+  const lastLoginRow = await c.env.DB
+    .prepare('SELECT MAX(login_at) as last_login_at FROM attendance_logs WHERE user_id = ?')
+    .bind(userId)
+    .first<{ last_login_at: number | null }>();
+
+  const updatedUser: PublicUser = {
+    id: existing.id,
+    username: nextUsername,
+    name: nextName,
+    role: 'CASHIER',
+    is_active: nextIsActive,
+    created_at: existing.created_at,
+    last_login_at: lastLoginRow?.last_login_at ?? null,
+  };
+
+  return c.json({ user: updatedUser });
+});
+
+/**
+ * DELETE /api/admin/users/:id
+ * Hard-deletes a CASHIER with zero ledger history; soft-deletes (is_active = 0) if history exists.
+ */
+adminUsersRouter.delete('/users/:id', async (c) => {
+  const userId = c.req.param('id');
+
+  const existing = await c.env.DB
+    .prepare(
+      `SELECT id, username, name, role, is_active, created_at
+       FROM users
+       WHERE id = ? AND role = 'CASHIER'`
+    )
+    .bind(userId)
+    .first<PublicUser>();
+
+  if (!existing) {
+    return errorResponse(c, 404, 'USER_NOT_FOUND', 'Akun kasir tidak ditemukan', { user_id: userId });
+  }
+
+  const historyRow = await c.env.DB
+    .prepare(
+      `SELECT
+        (SELECT COUNT(*) FROM transactions WHERE cashier_id = ?) +
+        (SELECT COUNT(*) FROM void_requests WHERE requested_by = ?) +
+        (SELECT COUNT(*) FROM inventory_logs WHERE created_by = ?) +
+        (SELECT COUNT(*) FROM attendance_logs WHERE user_id = ?) +
+        (SELECT COUNT(*) FROM expenses WHERE created_by = ?) AS history_count`
+    )
+    .bind(userId, userId, userId, userId, userId)
+    .first<{ history_count: number }>();
+
+  const hasHistory = (historyRow?.history_count ?? 0) > 0;
+
+  if (hasHistory) {
+    await c.env.DB
+      .prepare("UPDATE users SET is_active = 0 WHERE id = ? AND role = 'CASHIER'")
+      .bind(userId)
+      .run();
+
+    return c.json({
+      deleted: false,
+      deactivated: true,
+      user: {
+        ...existing,
+        is_active: 0 as const,
+      },
+    });
+  }
+
+  await c.env.DB
+    .prepare("DELETE FROM users WHERE id = ? AND role = 'CASHIER'")
+    .bind(userId)
+    .run();
+
+  return c.json({
+    deleted: true,
+    deactivated: false,
+    id: userId,
+  });
+});
+
+/**
+ * GET /api/admin/attendance
+ * Lists cashier login attendance logs (Owner-only).
+ */
+adminUsersRouter.get('/attendance', async (c) => {
+  const queryResult = AttendanceQuerySchema.safeParse({
+    from: c.req.query('from'),
+    to: c.req.query('to'),
+    user_id: c.req.query('user_id'),
+  });
+
+  if (!queryResult.success) {
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      'Parameter filter absensi tidak valid',
+      queryResult.error.flatten().fieldErrors
+    );
+  }
+
+  const now = Date.now();
+  const from = queryResult.data.from ?? now - 7 * 24 * 60 * 60 * 1000;
+  const to = queryResult.data.to ?? now;
+  const userId = queryResult.data.user_id?.trim();
+
+  const result = userId
+    ? await c.env.DB
+        .prepare(
+          `SELECT id, user_id, username_snapshot, name_snapshot, login_at
+           FROM attendance_logs
+           WHERE login_at >= ? AND login_at <= ? AND user_id = ?
+           ORDER BY login_at DESC
+           LIMIT 500`
+        )
+        .bind(from, to, userId)
+        .all<AttendanceLogEntity>()
+    : await c.env.DB
+        .prepare(
+          `SELECT id, user_id, username_snapshot, name_snapshot, login_at
+           FROM attendance_logs
+           WHERE login_at >= ? AND login_at <= ?
+           ORDER BY login_at DESC
+           LIMIT 500`
+        )
+        .bind(from, to)
+        .all<AttendanceLogEntity>();
+
+  return c.json({
+    logs: result.results || [],
+  });
+});

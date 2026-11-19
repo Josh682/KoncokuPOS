@@ -4,7 +4,9 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import type { LocalProduct } from '@koncoku/shared';
 import { ProductCard } from '../src/components/pos/ProductCard';
 import { CategoryTabs, CATEGORIES } from '../src/components/pos/CategoryTabs';
-import { formatRupiah, getProductInitials } from '../src/utils/format';
+import { OutOfStockSummary } from '../src/components/pos/OutOfStockSummary';
+import { ShiftStockModal } from '../src/components/pos/ShiftStockModal';
+import { formatRupiah, getProductInitials, isProductOutOfStock } from '../src/utils/format';
 
 describe('Stage 3 — POS Components Visual Rules & Badges', () => {
   const trackedProductAdequateStock: LocalProduct = {
@@ -156,6 +158,69 @@ describe('Stage 3 — POS Components Visual Rules & Badges', () => {
       expect(formatRupiah(18000)).toBe('Rp 18.000');
       expect(formatRupiah(145000)).toBe('Rp 145.000');
       expect(formatRupiah(0)).toBe('Rp 0');
+    });
+  });
+
+  describe('4. Ringkasan Menu Kosong / Habis di Layar Kasir', () => {
+    it('detects out-of-stock products accurately for hybrid inventory rules', () => {
+      expect(isProductOutOfStock(trackedProductOutOfStock)).toBe(true);
+      expect(isProductOutOfStock(unavailableDrink)).toBe(true);
+      expect(isProductOutOfStock(trackedProductAdequateStock)).toBe(false);
+      expect(isProductOutOfStock(availableDrink)).toBe(false);
+    });
+
+    it('renders nothing when all products are in stock', () => {
+      const html = renderToStaticMarkup(<OutOfStockSummary products={[]} />);
+      expect(html).toBe('');
+    });
+
+    it('renders compact out-of-stock summary strip with item names, stock indicator, and manage button', () => {
+      const html = renderToStaticMarkup(
+        <OutOfStockSummary
+          products={[trackedProductOutOfStock, unavailableDrink]}
+          onManageStock={() => {}}
+        />
+      );
+
+      expect(html).toContain('data-testid="out-of-stock-summary"');
+      expect(html).toContain('Menu Kosong / Habis (2)');
+      expect(html).toContain('Hario V60 Plastic 02');
+      expect(html).toContain('(0)');
+      expect(html).toContain('Cold Brew Bottled');
+      expect(html).toContain('Atur / Ubah');
+    });
+
+    it('renders ShiftStockModal for cashier with search, empty filter, and availability toggles', () => {
+      const html = renderToStaticMarkup(
+        <ShiftStockModal
+          isOpen={true}
+          products={[availableDrink, unavailableDrink, trackedProductOutOfStock]}
+          onClose={() => {}}
+          onUpdated={() => {}}
+        />
+      );
+
+      expect(html).toContain('data-testid="shift-stock-modal"');
+      expect(html).toContain('Atur Ketersediaan &amp; Stok Shift');
+      expect(html).toContain('Semua (3)');
+      expect(html).toContain('Kosong (2)');
+      expect(html).toContain('Tandai Kosong');
+      expect(html).toContain('Tandai Tersedia');
+      expect(html).toContain(`data-testid="shift-stock-qty-${trackedProductOutOfStock.id}"`);
+    });
+
+    it('truncates list after 6 items with expand toggle to keep cashier panel compact', () => {
+      const manyEmpty = Array.from({ length: 8 }, (_, idx) => ({
+        ...trackedProductOutOfStock,
+        id: `01931000-0000-7000-8000-00000000010${idx}`,
+        name: `Produk Kosong ${idx + 1}`,
+      }));
+
+      const html = renderToStaticMarkup(<OutOfStockSummary products={manyEmpty} />);
+      expect(html).toContain('Menu Kosong / Habis (8)');
+      expect(html).toContain('Lihat semua (+2)');
+      expect(html).toContain('Produk Kosong 6');
+      expect(html).not.toContain('Produk Kosong 7');
     });
   });
 });

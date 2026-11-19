@@ -1,119 +1,53 @@
 # 04 — Kontrak Endpoint API, Skema Zod, & Kode Error
 
-> **Penyelarasan Endpoint:** Dokumen ini menyatukan seluruh nama rute dari *Master Blueprint* menjadi kontrak tunggal yang wajib dipatuhi bersama oleh *frontend* dan *backend*.
+> **Single Source of Truth:** Seluruh skema validasi Zod dan tipe request/response didefinisikan di `packages/shared/src/contracts.ts`. Dokumen ini menyajikan peta seluruh rute Hono.js (`apps/api/src/routes/`), aturan validasi kontrak, dan daftar kode error standar.
 
 ## 1. Daftar Lengkap Endpoint REST API (`Hono.js`)
 
 | Method & Path | Aktor | Deskripsi & Perilaku Utama |
 | :--- | :--- | :--- |
-| `POST /api/auth/login` | Kasir / Owner | Menerima `{ userId, pin }` (6 digit). Mengembalikan token sesi JWT/HMAC beserta `role` (`OWNER` / `CASHIER`). |
-| `GET /api/catalog/sync?version=X` | Kasir | Membandingkan query `version` dengan `catalog_version` di `system_meta`. Jika sama, kembalikan `304 Not Modified`. Jika berbeda, kembalikan `200 OK` berisi `{ version, products, customers }`. |
-| `POST /api/transactions` | Kasir | Menyimpan transaksi baru secara idempoten (`idempotency_key`), menghitung ulang harga & HPP di server, memotong stok `TRACKED_STOCK`, meng-*upsert* pelanggan, dan memicu notifikasi audit *Owner*. |
-| `GET /api/receipts/:invoice` | Publik | Mengembalikan data struk publik berdasarkan `invoice_number` **tanpa** menyertakan `cost_price` atau `total_cost_amount`. |
-| `POST /api/void/request` | Kasir | Membuat permohonan *void* untuk transaksi `COMPLETED`, mengubah status transaksi ke `VOID_PENDING`, mengirim OTP 6-digit & tautan *One-Click* ke *Owner*, lalu mengembalikan `{ voidRequestId, expiresAt }`. |
-| `GET /api/void/status/:requestId` | Kasir | Di-*polling* setiap $3\text{ detik}$ oleh layar kasir saat menunggu persetujuan *Owner*. Mengembalikan `{ status: 'PENDING' \| 'APPROVED' \| 'EXPIRED' \| 'REJECTED', invoiceNumber }`. |
-| `POST /api/void/verify-otp` | Kasir | Menerima `{ voidRequestId, otpCode }`. Memverifikasi *hash* SHA-256 OTP & masa berlaku, lalu mengeksekusi pembatalan transaksi dan pengembalian stok. |
-| `GET /api/void/approve-info?token=T` | Owner | Mengambil ringkasan transaksi yang akan di-*void* berdasarkan *hash* `token` untuk ditampilkan di halaman konfirmasi HP *Owner* (**Bebas efek samping/mutasi DB**). |
-| `POST /api/void/approve-one-click` | Owner | Menerima `{ token }`. Memverifikasi *hash* `token` & masa berlaku ($5\text{ menit}$), lalu mengeksekusi pembatalan transaksi dan pengembalian stok. |
+| `POST /api/auth/login` | Kasir / Owner | Menerima `{ username, password }`. Mengembalikan token sesi & profil user. Jika `role === 'CASHIER'`, server otomatis menulis log ke `attendance_logs` secara *silent*. |
+| `GET /api/catalog/sync?version=X` | Publik / Kasir | Membandingkan `version` dengan `catalog_version`. Mengembalikan `304 Not Modified` jika sama, atau `200 OK` (`{ version, products, discounts, customers }` tanpa `cost_price`). |
+| `PATCH /api/catalog/products/:id/availability` | Kasir / Owner | Mengubah `is_available` (`0 \| 1`) dan opsional `stock_qty` saat buka shift / bahan habis. Menaikkan `catalog_version`. |
+| `POST /api/transactions` | Kasir / Owner | Checkout atomik & idempoten (`idempotency_key`). Mendukung `order_type` (`DINE_IN`/`TAKEAWAY`), `membership_type` (`KONCO`/`KOMPENI`), diskon (`PRODUCT`/`CART`), **Menu Custom** 1x keranjang, serta mewajibkan 4 digit `payment_reference` untuk `QRIS`. |
+| `GET /api/transactions?limit=N` | Kasir / Owner | Mengambil daftar riwayat transaksi & antrean pesanan aktif beserta `items_summary`, `order_type`, `order_status`, dan durasi pesanan. |
+| `PATCH /api/transactions/:id/complete-order` | Kasir / Owner | Mengubah `order_status` menjadi `'COMPLETED'`, mencatat `order_completed_at`, dan menghitung `duration_minutes`. |
+| `POST /api/expenses` | Kasir / Owner | Mencatat pengeluaran/belanja mendadak tengah shift (`idempotency_key`, `description`, `amount` integer, `payment_method`) ke tabel `expenses`. |
+| `GET /api/expenses?from=&to=` | Kasir / Owner | Mengambil daftar pengeluaran operasional mendadak pada rentang waktu tertentu. |
+| `GET /api/receipts/:invoice` | Publik | Mengembalikan data struk publik (`PublicReceiptSchema`) tanpa `cost_price` atau `total_cost_amount`. |
+| `POST /api/void/request` | Kasir | Membuat permohonan *void* (`VOID_PENDING`), mengirim OTP 6-digit & tautan *One-Click* ke *Owner*. |
+| `GET /api/void/status/:requestId` | Kasir | Di-*polling* setiap $3\text{ detik}$ oleh modal kasir. |
+| `POST /api/void/verify-otp` | Kasir | Memverifikasi `otp_code` 6-digit, membatalkan transaksi (`VOIDED`), dan mengembalikan stok katalog (`VOID_RETURN`). |
+| `GET /api/void/approve-info?token=T` | Owner | Mengambil detail transaksi yang diajukan batal berdasarkan hash `token` (**Bebas mutasi DB**). |
+| `POST /api/void/approve-one-click` | Owner | Memverifikasi `token` & masa berlaku ($5\text{ menit}$), lalu mengeksekusi pembatalan transaksi. |
+| `GET / POST / PATCH / DELETE /api/admin/users` | Owner | CRUD akun kasir (`username`, `password` 4 digit angka, `name`, `is_active`). Kasir tanpa histori di-*hard delete*; kasir yang memiliki histori otomatis di-*soft delete* (`is_active = 0`). Akun `OWNER` dilindungi dari mutasi. |
+| `GET /api/admin/attendance?from=&to=` | Owner | Mengambil laporan riwayat jam login kasir dari tabel `attendance_logs`. |
+| `GET / POST / PATCH /api/admin/products` | Owner | CRUD katalog produk lengkap dengan `cost_price` (HPP) dan kenaikan atomik `catalog_version`. |
+| `POST /api/admin/products/bulk-import` | Owner | Bulk *upsert* menu dari hasil parse file Excel (`SKU`, `Nama Item`, `Kategori`, `Tipe Inventory` [`AVAILABILITY_ONLY` / `TRACKED_STOCK`], `HPP`, `Harga Jual`, serta opsional `image_url` hasil kompresi `.webp < 40 KB` dari kolom `Nama File Foto`) dalam satu `db.batch()` dan menaikkan `catalog_version`. |
+| `GET / POST / PATCH / DELETE /api/admin/discounts` | Owner | CRUD diskon/promosi (`scope`: `'PRODUCT' \| 'CART'`, `discount_type`: `'FIXED' \| 'PERCENTAGE'`, `discount_value`, `product_id`, `start_at`, `end_at`, `is_active`) dan menaikkan `catalog_version`. |
+| `GET /api/admin/customers` | Owner | Mengembalikan `{ konco: CustomerEntity[], kompeni: CustomerEntity[] }` yang masing-masing telah diurutkan berdasarkan `total_spent DESC`. |
+| `POST /api/admin/inventory/adjust` | Owner | Mutasi stok `RESTOCK` atau `OPNAME_ADJUST` khusus `TRACKED_STOCK`. |
+| `POST /api/admin/upload-image` | Owner | Mengunggah gambar produk `image/webp` ($\le 40\text{ KB}$) ke Cloudflare R2. |
+| `GET /api/admin/reports/summary` | Owner | Ringkasan audit periode `[from, to]`: omzet, HPP, pengeluaran (`expenses`), laba bersih (`net_margin`), *breakdown* pembayaran, dan *void*. |
+| `GET /api/admin/reports/analytics` | Owner | Data grafik terfilter (`period`: `'WEEKLY' \| 'MONTHLY' \| 'YEARLY'`, `category`, `productId`): *Pie Chart* (penjualan per item) & *Line Chart* (`omzet`, `expenses`, `net_margin`). |
+| `GET /api/admin/reports/raw-export?from=&to=` | Owner | Mengembalikan baris transaksi mentah (10 kolom standar) untuk diekspor menjadi file `.xlsx` di browser Owner. |
 
 ---
 
-## 2. Kontrak Skema Zod Bersama (`shared/src/contracts.ts`)
+## 2. Peta Skema Zod Bersama (`packages/shared/src/contracts.ts`)
 
-```typescript
-import { z } from 'zod';
-
-export const ProductCategorySchema = z.enum([
-  'COFFEE',
-  'NON_COFFEE',
-  'MANUAL_BREW',
-  'SNACK',
-  'ROASTED_BEANS',
-  'RAW_MATERIAL',
-  'TOOLS',
-]);
-
-export const InventoryTypeSchema = z.enum(['TRACKED_STOCK', 'AVAILABILITY_ONLY']);
-export const PaymentMethodSchema = z.enum(['QRIS', 'CASH', 'TRANSFER']);
-
-// Normalizer & Validator Nomor WhatsApp Indonesia (628xxxxxxxxxx)
-export const IndonesianPhoneSchema = z
-  .string()
-  .trim()
-  .transform((val) => {
-    const digits = val.replace(/\D/g, '');
-    if (digits.startsWith('08')) return '628' + digits.slice(2);
-    if (digits.startsWith('8')) return '628' + digits.slice(1);
-    return digits;
-  })
-  .refine((val) => /^628\d{7,12}$/.test(val), {
-    message: 'Nomor WhatsApp harus valid (format 08xx atau 628xx)',
-  });
-
-// Payload Checkout Transaksi
-export const CreateTransactionSchema = z
-  .object({
-    idempotency_key: z.string().uuid(),
-    payment_method: PaymentMethodSchema,
-    payment_reference: z.string().max(100).optional(),
-    cash_received: z.number().int().nonnegative().optional(),
-    customer: z
-      .object({
-        phone: IndonesianPhoneSchema,
-        name: z.string().trim().min(1).max(100),
-      })
-      .optional(),
-    items: z
-      .array(
-        z.object({
-          product_id: z.string().uuid(),
-          qty: z.number().positive(),
-        })
-      )
-      .min(1, 'Keranjang tidak boleh kosong'),
-  });
-
-// Payload Request Void
-export const CreateVoidRequestSchema = z.object({
-  transaction_id: z.string().uuid(),
-  reason: z.string().trim().min(5, 'Alasan pembatalan wajib diisi minimal 5 karakter').max(255),
-});
-
-// Payload Verifikasi OTP Void
-export const VerifyVoidOtpSchema = z.object({
-  void_request_id: z.string().uuid(),
-  otp_code: z.string().regex(/^\d{6}$/, 'Kode OTP harus 6 digit angka'),
-});
-
-// Payload One-Click Approve oleh Owner
-export const ApproveOneClickVoidSchema = z.object({
-  token: z.string().min(32).max(128),
-});
-```
+| Kelompok Domain | Nama Skema Ekspor di `@koncoku/shared` | Aturan Validasi Kunci |
+| :--- | :--- | :--- |
+| **Autentikasi & Kasir** | `LoginRequestSchema`, `AdminCreateUserSchema`, `AdminUpdateUserSchema` | `username` alfanumerik `3–50` karakter (lowercase); `password` login minimal `4` karakter, dan password CRUD kasir wajib tepat **4 digit angka** (`/^\d{4}$/`). |
+| **Pelanggan & Pesanan** | `MembershipTypeSchema` (`'KONCO' \| 'KOMPENI'`), `OrderTypeSchema` (`'DINE_IN' \| 'TAKEAWAY'`) | Default `membership_type = 'KONCO'` dan `order_type = 'DINE_IN'`. |
+| **Diskon & Promosi** | `DiscountScopeSchema`, `DiscountTypeSchema`, `AdminDiscountSchema`, `LocalDiscountSchema` | Jika `scope === 'PRODUCT'`, `product_id` wajib diisi. Jika `discount_type === 'PERCENTAGE'`, nilai wajib $1–100$. `end_at > start_at`. |
+| **Keranjang & Checkout** | `CartItemInputSchema`, `CreateTransactionSchema` | Mendukung item katalog (`product_id`) maupun Menu Custom (`is_custom_item: true`, `custom_name`, `custom_price` integer $> 0$). Jika `payment_method === 'QRIS'`, `payment_reference` wajib `/^\d{4}$/`. |
+| **Import & Pengeluaran** | `AdminBulkImportProductItemSchema`, `CreateExpenseSchema` | Validasi baris Excel wajib 6 kolom (`sku`, `name`, `category`, `inventory_type` [`AVAILABILITY_ONLY`/`TRACKED_STOCK`], `cost_price`, `sell_price`). Pengeluaran mewajibkan `amount` integer $> 0$. |
+| **Analitik & Export** | `AnalyticsFilterQuerySchema`, `RawExportRowSchema` | Default `period = 'WEEKLY'`, `category = 'ALL'`, `productId = 'ALL'`. |
 
 ---
 
-## 3. Standar Format Error API
-Seluruh *error response* dari Hono.js wajib menggunakan struktur JSON yang konsisten agar mudah ditangani oleh `IPosRepository`:
-
-```json
-{
-  "error": {
-    "code": "INSUFFICIENT_STOCK",
-    "message": "Stok V60 Dripper tidak mencukupi (Sisa: 1, Diminta: 2)",
-    "details": {
-      "product_id": "0192f0...",
-      "available_qty": 1
-    }
-  }
-}
-```
-
-### Daftar Kode Error Standar:
-- `400 VALIDATION_ERROR`: Payload gagal melewati validasi Zod atau `cash_received < total_amount`.
-- `401 UNAUTHORIZED`: PIN salah atau sesi kasir kedaluwarsa.
-- `404 NOT_FOUND`: Invoice atau `void_request_id` tidak ditemukan.
-- `409 INSUFFICIENT_STOCK`: Stok `TRACKED_STOCK` di server kurang dari jumlah yang dibeli.
-- `409 PRODUCT_UNAVAILABLE`: Produk sedang disetel `is_available = 0`.
-- `409 ALREADY_VOIDED`: Transaksi sudah dibatalkan sebelumnya.
-- `410 VOID_TOKEN_EXPIRED`: Kode OTP atau tautan *One-Click Approve* telah melewati batas waktu $5\text{ menit}$.
+## 3. Kode Error Standar Tambahan
+- `400 QRIS_REFERENCE_REQUIRED`: Metode pembayaran `QRIS` wajib menyertakan tepat 4 digit angka referensi terakhir.
+- `409 USERNAME_ALREADY_EXISTS`: Username kasir sudah digunakan oleh akun lain.
+- `400 INVALID_EXCEL_ROW`: Data baris file Excel tidak memenuhi skema `SKU`, `Kategori`, `Jenis penyimpanan`, atau `HPP`.

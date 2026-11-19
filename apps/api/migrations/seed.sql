@@ -5,25 +5,29 @@
 INSERT OR REPLACE INTO system_meta (meta_key, meta_value, updated_at)
 VALUES ('catalog_version', '1', 1731110400000);
 
--- 2. Akun Pengguna Awal (Owner & Cashier)
--- Owner PIN: 123456 (Hash: f33ff495acfe467070a911bb00cd610b058fd6b2e2a8746154b5ff7c5702f343)
-INSERT OR REPLACE INTO users (id, name, role, pin_hash, is_active, created_at)
+-- 2. Akun Pengguna Awal (Owner & Cashier — Dev/Test Credentials)
+-- Owner: username 'owner', password 'owner123'
+INSERT OR REPLACE INTO users (id, username, name, role, password_hash, pin_hash, is_active, created_at)
 VALUES (
     '01931000-0000-7000-8000-000000000001',
+    'owner',
     'Owner Koncoku',
     'OWNER',
-    'f33ff495acfe467070a911bb00cd610b058fd6b2e2a8746154b5ff7c5702f343',
+    'pbkdf2_sha256$10000$0123456789abcdef0123456789abcdef$c14a49faa856e49477067724577c7e5348fd9cfccf645bddde7248c50aa2d57e',
+    '',
     1,
     1731110400000
 );
 
--- Cashier PIN: 111111 (Hash: e53451a2043af8c370f2718505335eeaf8c91ab8a00876024d905dfa5b3a66dd)
-INSERT OR REPLACE INTO users (id, name, role, pin_hash, is_active, created_at)
+-- Cashier: username 'kasir', password '1234' (4-digit angka)
+INSERT OR REPLACE INTO users (id, username, name, role, password_hash, pin_hash, is_active, created_at)
 VALUES (
     '01931000-0000-7000-8000-000000000002',
+    'kasir',
     'Kasir Utama',
     'CASHIER',
-    'e53451a2043af8c370f2718505335eeaf8c91ab8a00876024d905dfa5b3a66dd',
+    'pbkdf2_sha256$10000$fedcba9876543210fedcba9876543210$e5e87f116e44ff738ec7d9c096788c51abd42755327bdd66943c19e96d0f5ef3',
+    '',
     1,
     1731110400000
 );

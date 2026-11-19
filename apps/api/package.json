@@ -5,6 +5,8 @@
   "main": "./src/index.ts",
   "types": "./src/index.ts",
   "scripts": {
+    "dev": "vite-node ../../scripts/localApiServer.ts",
+    "dev:wrangler": "wrangler dev",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

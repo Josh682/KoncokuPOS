@@ -1,9 +1,20 @@
+import type { LocalProduct } from '@koncoku/shared';
+
 /**
  * Formatting & Display Helpers for Koncoku POS UI
  */
 
 export function formatRupiah(amount: number): string {
   return 'Rp ' + Math.round(amount).toLocaleString('id-ID');
+}
+
+export function isProductOutOfStock(
+  product: Pick<LocalProduct, 'is_available' | 'inventory_type' | 'stock_qty'>
+): boolean {
+  return (
+    product.is_available === 0 ||
+    (product.inventory_type === 'TRACKED_STOCK' && product.stock_qty <= 0)
+  );
 }
 
 export function getProductInitials(name: string): string {
@@ -27,3 +38,40 @@ export const CATEGORY_LABELS: Record<string, string> = {
   RAW_MATERIAL: 'Bahan Baku',
   TOOLS: 'Alat Kopi',
 };
+
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+/** Converts YYYY-MM-DD in Asia/Jakarta (+07:00) to Unix ms start of day (00:00:00.000). */
+export function dateStrToWibStartMs(dateStr: string): number | undefined {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(dateStr.trim());
+  if (!match) return undefined;
+  return Date.UTC(Number(match[1]), Number(match[2]) - 1, Number(match[3]), 0, 0, 0, 0) - WIB_OFFSET_MS;
+}
+
+/** Converts YYYY-MM-DD in Asia/Jakarta (+07:00) to Unix ms end of day (23:59:59.999). */
+export function dateStrToWibEndMs(dateStr: string): number | undefined {
+  const start = dateStrToWibStartMs(dateStr);
+  if (start === undefined) return undefined;
+  return start + 86_399_999;
+}
+
+/** Returns today's YYYY-MM-DD string in WIB (+07:00). */
+export function todayWibDateStr(nowMs = Date.now()): string {
+  const d = new Date(nowMs + WIB_OFFSET_MS);
+  const y = d.getUTCFullYear();
+  const m = String(d.getUTCMonth() + 1).padStart(2, '0');
+  const day = String(d.getUTCDate()).padStart(2, '0');
+  return `${y}-${m}-${day}`;
+}
+
+/** Formats Unix ms timestamp cleanly in Asia/Jakarta time. */
+export function formatWibTimestamp(ms: number): string {
+  return new Date(ms).toLocaleString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    day: '2-digit',
+    month: 'short',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+  });
+}

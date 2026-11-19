@@ -1,24 +1,52 @@
 import React from 'react';
-import type { LocalProduct } from '@koncoku/shared';
-import { formatRupiah, getProductInitials } from '../../utils/format';
+import {
+  resolveBestProductDiscount,
+  type LocalDiscount,
+  type LocalProduct,
+} from '@koncoku/shared';
+import { formatRupiah, getProductInitials, isProductOutOfStock } from '../../utils/format';
 import { useCartStore } from '../../stores/cartStore';
 
 interface ProductCardProps {
   product: LocalProduct;
+  onSelect?: (product: LocalProduct) => void;
+  discountsOverride?: readonly LocalDiscount[];
 }
 
-export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
+export const ProductCard: React.FC<ProductCardProps> = ({
+  product,
+  onSelect,
+  discountsOverride,
+}) => {
   const addItem = useCartStore((s) => s.addItem);
-  const cartItem = useCartStore((s) => s.items.find((i) => i.product.id === product.id));
+  const storeDiscounts = useCartStore((s) => s.activeDiscounts);
+  const activeDiscounts = discountsOverride ?? storeDiscounts;
+  const currentCartQty = useCartStore((s) =>
+    s.items
+      .filter((i) => !i.isCustom && i.product.id === product.id)
+      .reduce((sum, i) => sum + i.qty, 0)
+  );
+
+  const discountResolution = resolveBestProductDiscount(
+    product.id,
+    product.sell_price,
+    activeDiscounts,
+    Date.now()
+  );
+  const hasDiscount =
+    discountResolution.discount !== null && discountResolution.unitDiscount > 0;
+  const promoBadgeText = discountResolution.discount
+    ? discountResolution.discount.discount_type === 'PERCENTAGE'
+      ? `-${discountResolution.discount.discount_value}%`
+      : `-${formatRupiah(discountResolution.unitDiscount)}`
+    : null;
 
   // 1. Stock & Availability Calculation
   const isAvailable = product.is_available === 1;
   const isTracked = product.inventory_type === 'TRACKED_STOCK';
-  const isOutOfStock = isTracked ? product.stock_qty <= 0 : !isAvailable;
-  const isCardDisabled = !isAvailable || isOutOfStock;
+  const isCardDisabled = isProductOutOfStock(product);
 
   // Check if current cart quantity has reached maximum available tracked stock
-  const currentCartQty = cartItem?.qty || 0;
   const isMaxInCart = isTracked && currentCartQty >= product.stock_qty;
 
   // 2. Badge Status Determination
@@ -41,7 +69,11 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
 
   const handleClick = () => {
     if (isCardDisabled || isMaxInCart) return;
-    addItem(product);
+    if (onSelect) {
+      onSelect(product);
+    } else {
+      addItem(product);
+    }
   };
 
   const initials = getProductInitials(product.name);
@@ -83,6 +115,16 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </div>
         )}
 
+        {/* Discount promo badge */}
+        {hasDiscount && promoBadgeText && (
+          <span
+            data-testid={`discount-badge-${product.id}`}
+            className="absolute top-1.5 left-1.5 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow"
+          >
+            PROMO {promoBadgeText}
+          </span>
+        )}
+
         {/* In-cart count badge */}
         {currentCartQty > 0 && (
           <span className="absolute top-1.5 right-1.5 flex h-6 w-6 items-center justify-center rounded-full bg-stone-900 text-xs font-bold text-white shadow">
@@ -100,10 +142,27 @@ export const ProductCard: React.FC<ProductCardProps> = ({ product }) => {
           </h3>
         </div>
 
-        <div className="mt-3 flex items-center justify-between pt-1">
-          <span className="text-sm font-bold text-stone-900">
-            {formatRupiah(product.sell_price)}
-          </span>
+        <div className="mt-3 flex items-center justify-between gap-2 pt-1">
+          {hasDiscount ? (
+            <div className="flex flex-col leading-tight">
+              <span
+                data-testid={`original-price-${product.id}`}
+                className="text-[11px] font-medium text-stone-400 line-through tabular-nums"
+              >
+                {formatRupiah(product.sell_price)}
+              </span>
+              <span
+                data-testid={`discounted-price-${product.id}`}
+                className="text-sm font-extrabold text-rose-700 tabular-nums"
+              >
+                {formatRupiah(discountResolution.effectiveSellPrice)}
+              </span>
+            </div>
+          ) : (
+            <span className="text-sm font-bold text-stone-900 tabular-nums">
+              {formatRupiah(product.sell_price)}
+            </span>
+          )}
 
           <span
             data-testid={`stock-badge-${product.id}`}

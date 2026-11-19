@@ -71,6 +71,8 @@ CREATE TABLE IF NOT EXISTS transactions (
     cash_received INTEGER,
     change_amount INTEGER,
     status TEXT NOT NULL CHECK (status IN ('COMPLETED', 'VOID_PENDING', 'VOIDED')),
+    order_status TEXT NOT NULL DEFAULT 'PROCESSING' CHECK (order_status IN ('PROCESSING', 'COMPLETED')),
+    order_completed_at INTEGER,
     voided_at INTEGER,
     void_reason TEXT,
     void_approved_by TEXT CHECK (void_approved_by IN ('OTP_ENTRY', 'ONE_CLICK_LINK') OR void_approved_by IS NULL),

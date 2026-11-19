@@ -9,6 +9,17 @@ import {
   CreateVoidRequestSchema,
   VerifyVoidOtpSchema,
   buildCustomerWhatsAppUrl,
+  UsernameSchema,
+  CashierPasswordSchema,
+  LoginRequestSchema,
+  AdminCreateUserSchema,
+  AdminUpdateUserSchema,
+  QrisReferenceSchema,
+  CustomCartItemInputSchema,
+  AdminDiscountSchema,
+  CreateExpenseSchema,
+  AdminBulkImportProductItemSchema,
+  AnalyticsFilterQuerySchema,
 } from '../src/contracts';
 import { generateUUIDv7 } from '../src/uuidv7';
 
@@ -84,6 +95,36 @@ describe('Shared Zod Contracts & Invariants', () => {
       expect(parsed.items[1]?.qty).toBe(15.5);
     });
 
+    it('accepts customer with mandatory name and optional omitted/empty/null phone', () => {
+      const payload = {
+        idempotency_key: validUUIDv7,
+        payment_method: 'QRIS',
+        payment_reference: '1234',
+        customer: {
+          name: 'Dina Walk-in',
+        },
+        items: [{ product_id: productId1, qty: 1 }],
+      };
+
+      const parsed = CheckoutRequestSchema.parse(payload);
+      expect(parsed.customer?.name).toBe('Dina Walk-in');
+      expect(parsed.customer?.phone).toBeUndefined();
+
+      const withEmptyPhone = CheckoutRequestSchema.parse({
+        ...payload,
+        customer: { name: 'Jojo', phone: '' },
+      });
+      expect(withEmptyPhone.customer?.name).toBe('Jojo');
+      expect(withEmptyPhone.customer?.phone).toBeUndefined();
+
+      const withNullPhone = CheckoutRequestSchema.parse({
+        ...payload,
+        customer: { name: 'Jojo', phone: null },
+      });
+      expect(withNullPhone.customer?.name).toBe('Jojo');
+      expect(withNullPhone.customer?.phone).toBeUndefined();
+    });
+
     it('CreateTransactionSchema and CheckoutRequestSchema are interchangeable', () => {
       expect(CreateTransactionSchema).toBe(CheckoutRequestSchema);
     });
@@ -93,6 +134,7 @@ describe('Shared Zod Contracts & Invariants', () => {
       const payload = {
         idempotency_key: v4Id,
         payment_method: 'QRIS',
+        payment_reference: '1234',
         items: [{ product_id: productId1, qty: 1 }],
       };
 
@@ -103,6 +145,7 @@ describe('Shared Zod Contracts & Invariants', () => {
       const payload = {
         idempotency_key: generateUUIDv7(),
         payment_method: 'QRIS',
+        payment_reference: '1234',
         items: [],
       };
 
@@ -113,10 +156,46 @@ describe('Shared Zod Contracts & Invariants', () => {
       const payload = {
         idempotency_key: generateUUIDv7(),
         payment_method: 'QRIS',
+        payment_reference: '1234',
         items: [{ product_id: productId1, qty: 0 }],
       };
 
       expect(() => CheckoutRequestSchema.parse(payload)).toThrow();
+    });
+
+    it('requires exact 4-digit payment_reference when payment_method is QRIS', () => {
+      expect(() =>
+        CheckoutRequestSchema.parse({
+          idempotency_key: generateUUIDv7(),
+          payment_method: 'QRIS',
+          items: [{ product_id: productId1, qty: 1 }],
+        })
+      ).toThrow(/4 digit/);
+
+      expect(() =>
+        CheckoutRequestSchema.parse({
+          idempotency_key: generateUUIDv7(),
+          payment_method: 'QRIS',
+          payment_reference: '12AB',
+          items: [{ product_id: productId1, qty: 1 }],
+        })
+      ).toThrow(/4 digit/);
+
+      const ok = CheckoutRequestSchema.parse({
+        idempotency_key: generateUUIDv7(),
+        payment_method: 'QRIS',
+        payment_reference: '9876',
+        items: [
+          {
+            is_custom_item: true,
+            custom_name: 'Kopi Spesial Request',
+            custom_price: 35000,
+            qty: 1,
+          },
+        ],
+      });
+      expect(ok.payment_reference).toBe('9876');
+      expect(ok.items).toHaveLength(1);
     });
 
     it('rejects decimal cash_received for CASH payment', () => {
@@ -251,6 +330,198 @@ describe('Shared Zod Contracts & Invariants', () => {
       expect(url).toContain(encodeURIComponent('KCK-261109-0001'));
       expect(url).toContain(encodeURIComponent('Rp 45.000'));
       expect(url).toContain(encodeURIComponent('https://pos.koncoku.com/r/KCK-261109-0001'));
+    });
+  });
+
+  describe('Stage 7 — v2 Contracts (Username/Password, Cashier 4-Digit, Membership, Discounts, Expenses, Analytics)', () => {
+    it('validates UsernameSchema normalization and rejects invalid characters', () => {
+      expect(UsernameSchema.parse('  Kasir.Budi_01  ')).toBe('kasir.budi_01');
+      expect(() => UsernameSchema.parse('ab')).toThrow(); // < 3 chars
+      expect(() => UsernameSchema.parse('kasir budi')).toThrow(); // space not allowed
+    });
+
+    it('enforces 4-digit numeric password for cashier CRUD and accepts login payloads', () => {
+      expect(CashierPasswordSchema.parse('1234')).toBe('1234');
+      expect(() => CashierPasswordSchema.parse('123')).toThrow();
+      expect(() => CashierPasswordSchema.parse('12345')).toThrow();
+      expect(() => CashierPasswordSchema.parse('abcd')).toThrow();
+
+      expect(LoginRequestSchema.parse({ username: 'Kasir', password: '1234' })).toEqual({
+        username: 'kasir',
+        password: '1234',
+      });
+      expect(() => LoginRequestSchema.parse({ username: 'kasir', password: '12' })).toThrow();
+
+      expect(
+        AdminCreateUserSchema.parse({ username: 'budi.kasir', password: '4321', name: 'Budi' })
+      ).toEqual({
+        username: 'budi.kasir',
+        password: '4321',
+        name: 'Budi',
+      });
+      expect(() =>
+        AdminCreateUserSchema.parse({ username: 'budi', password: 'password123', name: 'Budi' })
+      ).toThrow();
+      expect(() => AdminUpdateUserSchema.parse({})).toThrow();
+    });
+
+    it('validates QrisReferenceSchema and CustomCartItemInputSchema', () => {
+      expect(QrisReferenceSchema.parse('4829')).toBe('4829');
+      expect(() => QrisReferenceSchema.parse('482')).toThrow();
+      expect(() => QrisReferenceSchema.parse('48a9')).toThrow();
+
+      expect(
+        CustomCartItemInputSchema.parse({
+          is_custom_item: true,
+          custom_name: 'Kue Ulang Tahun Custom',
+          custom_price: 150000,
+          qty: 1,
+        }).custom_price
+      ).toBe(150000);
+      expect(() =>
+        CustomCartItemInputSchema.parse({
+          is_custom_item: true,
+          custom_name: 'Gratis',
+          custom_price: 0,
+          qty: 1,
+        })
+      ).toThrow();
+    });
+
+    it('enforces cross-field rules on AdminDiscountSchema', () => {
+      const now = 1731600000000;
+      expect(
+        AdminDiscountSchema.parse({
+          name: 'Diskon Latte',
+          scope: 'PRODUCT',
+          product_id: generateUUIDv7(),
+          discount_type: 'PERCENTAGE',
+          discount_value: 20,
+          start_at: now,
+          end_at: now + 86400000,
+        }).is_active
+      ).toBe(1);
+
+      // PRODUCT without product_id
+      expect(() =>
+        AdminDiscountSchema.parse({
+          name: 'Bad Product Discount',
+          scope: 'PRODUCT',
+          discount_type: 'FIXED',
+          discount_value: 5000,
+          start_at: now,
+          end_at: now + 1000,
+        })
+      ).toThrow();
+
+      // CART with product_id
+      expect(() =>
+        AdminDiscountSchema.parse({
+          name: 'Bad Cart Discount',
+          scope: 'CART',
+          product_id: generateUUIDv7(),
+          discount_type: 'FIXED',
+          discount_value: 5000,
+          start_at: now,
+          end_at: now + 1000,
+        })
+      ).toThrow();
+
+      // PERCENTAGE > 100
+      expect(() =>
+        AdminDiscountSchema.parse({
+          name: 'Over 100',
+          scope: 'CART',
+          discount_type: 'PERCENTAGE',
+          discount_value: 150,
+          start_at: now,
+          end_at: now + 1000,
+        })
+      ).toThrow();
+
+      // end_at <= start_at
+      expect(() =>
+        AdminDiscountSchema.parse({
+          name: 'Invalid Period',
+          scope: 'CART',
+          discount_type: 'FIXED',
+          discount_value: 5000,
+          start_at: now,
+          end_at: now,
+        })
+      ).toThrow();
+    });
+
+    it('validates CreateExpenseSchema, AdminBulkImportProductItemSchema, and AnalyticsFilterQuerySchema defaults', () => {
+      const exp = CreateExpenseSchema.parse({
+        idempotency_key: generateUUIDv7(),
+        description: 'Beli es batu kristal 2 karung',
+        amount: 30000,
+      });
+      expect(exp.category).toBe('OPERATIONAL');
+      expect(exp.payment_method).toBe('CASH');
+
+      const imported = AdminBulkImportProductItemSchema.parse({
+        sku: 'RBN-001',
+        name: 'Arabica Kerinci 1kg',
+        category: 'ROASTED_BEANS',
+        inventory_type: 'TRACKED_STOCK',
+        cost_price: 160000,
+        sell_price: 240000,
+      });
+      expect(imported.sell_price).toBe(240000);
+      expect(imported.image_url).toBeUndefined();
+
+      const importedWithImage = AdminBulkImportProductItemSchema.parse({
+        sku: 'RBN-003',
+        name: 'Arabica Gayo With Photo',
+        category: 'ROASTED_BEANS',
+        inventory_type: 'TRACKED_STOCK',
+        cost_price: 150000,
+        sell_price: 230000,
+        image_url: '/api/admin/images/products/01931000-test.webp',
+      });
+      expect(importedWithImage.image_url).toBe('/api/admin/images/products/01931000-test.webp');
+
+      expect(() =>
+        AdminBulkImportProductItemSchema.parse({
+          sku: 'RBN-004',
+          name: 'Empty Image String',
+          category: 'ROASTED_BEANS',
+          inventory_type: 'TRACKED_STOCK',
+          cost_price: 150000,
+          sell_price: 230000,
+          image_url: '   ',
+        })
+      ).toThrow();
+
+      expect(() =>
+        AdminBulkImportProductItemSchema.parse({
+          sku: 'RBN-002',
+          name: 'Tanpa Harga Jual',
+          category: 'ROASTED_BEANS',
+          inventory_type: 'TRACKED_STOCK',
+          cost_price: 160000,
+        })
+      ).toThrow();
+
+      expect(AnalyticsFilterQuerySchema.parse({})).toEqual({
+        period: 'WEEKLY',
+        category: 'ALL',
+        product_id: 'ALL',
+      });
+    });
+
+    it('applies defaults for order_type and customer.membership_type on CreateTransactionSchema', () => {
+      const parsed = CheckoutRequestSchema.parse({
+        idempotency_key: generateUUIDv7(),
+        payment_method: 'QRIS',
+        payment_reference: '4321',
+        customer: { name: 'Toko Kopi Sebelah', phone: '081234567890' },
+        items: [{ product_id: generateUUIDv7(), qty: 1 }],
+      });
+      expect(parsed.order_type).toBe('DINE_IN');
+      expect(parsed.customer?.membership_type).toBe('KONCO');
     });
   });
 });

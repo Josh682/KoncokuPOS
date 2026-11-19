@@ -1,5 +1,6 @@
 import type { Context } from 'hono';
 import type { ContentfulStatusCode } from 'hono/utils/http-status';
+import type { ApiErrorResponse } from '@koncoku/shared';
 
 export function errorResponse(
   c: Context,
@@ -8,14 +9,13 @@ export function errorResponse(
   message: string,
   details?: Record<string, unknown>
 ) {
-  return c.json(
-    {
-      error: {
-        code,
-        message,
-        ...(details ? { details } : {}),
-      },
+  const payload: ApiErrorResponse = {
+    error: {
+      code,
+      message,
+      ...(details !== undefined ? { details } : {}),
     },
-    status
-  );
+  };
+
+  return c.json(payload, status);
 }

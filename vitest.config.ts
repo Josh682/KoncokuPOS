@@ -1,20 +1,23 @@
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vitest/config';
-import path from 'path';
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 export default defineConfig({
-  test: {
-    globals: true,
-    environment: 'node',
-    include: ['packages/**/*.test.{ts,tsx}', 'apps/**/*.test.{ts,tsx}'],
-    server: {
-      deps: {
-        external: ['node:sqlite'],
-      },
-    },
+  esbuild: {
+    jsx: 'automatic',
   },
   resolve: {
     alias: {
-      '@koncoku/shared': path.resolve(__dirname, 'packages/shared/src'),
+      '@koncoku/shared': path.resolve(__dirname, 'packages/shared/src/index.ts'),
     },
+  },
+  test: {
+    environment: 'node',
+    include: [
+      'packages/*/tests/**/*.test.{ts,tsx}',
+      'apps/*/tests/**/*.test.{ts,tsx}',
+    ],
   },
 });

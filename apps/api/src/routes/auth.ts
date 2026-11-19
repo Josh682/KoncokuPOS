@@ -1,8 +1,21 @@
 import { Hono } from 'hono';
-import { LoginRequestSchema, hashPin, type UserEntity } from '@koncoku/shared';
+import {
+  LoginRequestSchema,
+  verifyPassword,
+  generateUUIDv7,
+  type UserEntity,
+} from '@koncoku/shared';
 import type { AppContext } from '../types';
 import { errorResponse } from '../utils/errors';
-import { createAuthToken, DEFAULT_JWT_SECRET } from '../middleware/auth';
+import {
+  createAuthToken,
+  computeTokenExpiresInSeconds,
+  DEFAULT_JWT_SECRET,
+} from '../middleware/auth';
+
+// Dummy PBKDF2 hash (10,000 iterations) to keep timing uniform when username does not exist
+const DUMMY_PASSWORD_HASH =
+  'pbkdf2_sha256$10000$00000000000000000000000000000000$0000000000000000000000000000000000000000000000000000000000000000';
 
 export const authRouter = new Hono<AppContext>();
 
@@ -25,41 +38,60 @@ authRouter.post('/login', async (c) => {
     );
   }
 
-  const { userId, pin } = parseResult.data;
-  const pinHash = await hashPin(pin);
+  const { username, password } = parseResult.data;
 
-  let user: Pick<UserEntity, 'id' | 'name' | 'role' | 'pin_hash' | 'is_active'> | null = null;
+  const user = await c.env.DB
+    .prepare(
+      `SELECT id, username, name, role, password_hash, is_active
+       FROM users
+       WHERE username = ? COLLATE NOCASE AND is_active = 1
+       LIMIT 1`
+    )
+    .bind(username)
+    .first<Pick<UserEntity, 'id' | 'username' | 'name' | 'role' | 'password_hash' | 'is_active'>>();
 
-  if (userId) {
-    user = await c.env.DB
-      .prepare('SELECT id, name, role, pin_hash, is_active FROM users WHERE id = ? AND is_active = 1')
-      .bind(userId)
-      .first<Pick<UserEntity, 'id' | 'name' | 'role' | 'pin_hash' | 'is_active'>>();
-  } else {
-    user = await c.env.DB
-      .prepare('SELECT id, name, role, pin_hash, is_active FROM users WHERE pin_hash = ? AND is_active = 1 LIMIT 1')
-      .bind(pinHash)
-      .first<Pick<UserEntity, 'id' | 'name' | 'role' | 'pin_hash' | 'is_active'>>();
+  if (!user || !user.password_hash) {
+    await verifyPassword(password, DUMMY_PASSWORD_HASH);
+    return errorResponse(c, 401, 'UNAUTHORIZED', 'Username atau password salah');
   }
 
-  if (!user || user.pin_hash !== pinHash || user.is_active !== 1) {
-    return errorResponse(c, 401, 'UNAUTHORIZED', 'PIN tidak valid atau pengguna tidak aktif');
+  const isPasswordValid = await verifyPassword(password, user.password_hash);
+  if (!isPasswordValid || user.is_active !== 1) {
+    return errorResponse(c, 401, 'UNAUTHORIZED', 'Username atau password salah');
+  }
+
+  // Silent Cashier Attendance: record login timestamp ONLY for CASHIER without exposing any notice
+  if (user.role === 'CASHIER') {
+    try {
+      await c.env.DB
+        .prepare(
+          `INSERT INTO attendance_logs (id, user_id, username_snapshot, name_snapshot, login_at)
+           VALUES (?, ?, ?, ?, ?)`
+        )
+        .bind(generateUUIDv7(), user.id, user.username, user.name, Date.now())
+        .run();
+    } catch (err) {
+      console.error('Silent attendance insert warning:', err);
+    }
   }
 
   const secret = c.env.SYSTEM_SECRET || DEFAULT_JWT_SECRET;
   const token = await createAuthToken(
     {
       id: user.id,
+      username: user.username,
       name: user.name,
       role: user.role,
     },
-    secret
+    secret,
+    computeTokenExpiresInSeconds(user.role)
   );
 
   return c.json({
     token,
     user: {
       id: user.id,
+      username: user.username,
       name: user.name,
       role: user.role,
     },

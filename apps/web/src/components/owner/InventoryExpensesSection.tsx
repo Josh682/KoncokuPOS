@@ -1,0 +1,340 @@
+import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import {
+  CreateExpenseSchema,
+  generateUUIDv7,
+  type ExpenseCategory,
+  type ExpenseEntity,
+  type PaymentMethod,
+} from '@koncoku/shared';
+import { posRepository, type IPosRepository } from '../../services/posRepository';
+import {
+  dateStrToWibEndMs,
+  dateStrToWibStartMs,
+  formatRupiah,
+  formatWibTimestamp,
+  todayWibDateStr,
+} from '../../utils/format';
+
+export interface InventoryExpensesSectionProps {
+  onExpenseCreated?: () => Promise<void> | void;
+  repository?: Pick<IPosRepository, 'createExpense' | 'getExpenses'>;
+}
+
+const EXPENSE_CAT_LABELS: Record<ExpenseCategory, string> = {
+  OPERATIONAL: 'Operasional',
+  SUPPLIES: 'Bahan / Galon / Es',
+  OTHER: 'Lainnya',
+};
+
+const PAYMENT_OPTIONS: ReadonlyArray<{ value: PaymentMethod; label: string }> = [
+  { value: 'CASH', label: 'Tunai (Kas)' },
+  { value: 'QRIS', label: 'QRIS' },
+  { value: 'TRANSFER', label: 'Transfer' },
+];
+
+export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> = ({
+  onExpenseCreated,
+  repository = posRepository,
+}) => {
+  const headingId = useId();
+  const descInputId = useId();
+  const categorySelectId = useId();
+  const amountInputId = useId();
+  const paymentSelectId = useId();
+
+  const [description, setDescription] = useState('');
+  const [category, setCategory] = useState<ExpenseCategory>('SUPPLIES');
+  const [amountRaw, setAmountRaw] = useState('');
+  const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
+  const [idempotencyKey, setIdempotencyKey] = useState(() => generateUUIDv7());
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+  const [formError, setFormError] = useState<string | null>(null);
+  const [formSuccess, setFormSuccess] = useState<string | null>(null);
+
+  const [fromDate, setFromDate] = useState(() =>
+    todayWibDateStr(Date.now() - 6 * 24 * 60 * 60 * 1000)
+  );
+  const [toDate, setToDate] = useState(() => todayWibDateStr());
+  const [expenses, setExpenses] = useState<ExpenseEntity[]>([]);
+  const [totalAmount, setTotalAmount] = useState(0);
+  const [isLoadingList, setIsLoadingList] = useState(false);
+  const [listError, setListError] = useState<string | null>(null);
+
+  const loadExpenses = useCallback(async () => {
+    setIsLoadingList(true);
+    setListError(null);
+    try {
+      const fromMs = dateStrToWibStartMs(fromDate);
+      const toMs = dateStrToWibEndMs(toDate);
+      const res = await repository.getExpenses(fromMs, toMs);
+      setExpenses(res.expenses);
+      setTotalAmount(res.total_amount);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : 'Gagal memuat riwayat pengeluaran');
+    } finally {
+      setIsLoadingList(false);
+    }
+  }, [fromDate, toDate, repository]);
+
+  useEffect(() => {
+    void loadExpenses();
+  }, [loadExpenses]);
+
+  const parsedAmount = useMemo(() => {
+    const digits = amountRaw.replace(/\D/g, '');
+    if (!digits) return 0;
+    const n = Number.parseInt(digits, 10);
+    return Number.isSafeInteger(n) ? n : 0;
+  }, [amountRaw]);
+
+  const handleSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setFormError(null);
+    setFormSuccess(null);
+
+    const candidate = {
+      idempotency_key: idempotencyKey,
+      description: description.trim(),
+      category,
+      amount: parsedAmount,
+      payment_method: paymentMethod,
+    };
+
+    const parsed = CreateExpenseSchema.safeParse(candidate);
+    if (!parsed.success) {
+      setFormError(parsed.error.errors[0]?.message || 'Data pengeluaran tidak valid');
+      return;
+    }
+
+    setIsSubmitting(true);
+    try {
+      const created = await repository.createExpense(parsed.data);
+      setExpenses((prev) => [created, ...prev]);
+      setTotalAmount((prev) => prev + created.amount);
+      setDescription('');
+      setAmountRaw('');
+      setIdempotencyKey(generateUUIDv7());
+      setFormSuccess(
+        `Pengeluaran "${created.description}" (${formatRupiah(created.amount)}) dicatat ke buku kas.`
+      );
+      await onExpenseCreated?.();
+    } catch (err) {
+      setFormError(err instanceof Error ? err.message : 'Gagal mencatat pengeluaran');
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <section
+      data-testid="owner-inventory-expenses-subpanel"
+      className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm space-y-5 owner-panel-containment"
+    >
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
+        <div>
+          <h2 id={headingId} className="text-sm font-black text-stone-900 uppercase tracking-wider">
+            💸 Sub-Panel: Belanja &amp; Pengeluaran Mendadak (Expenses)
+          </h2>
+          <p className="mt-0.5 text-xs text-stone-600">
+            Catat pengeluaran mendadak (galon, es batu, bahan baku darurat) dari Back-Office dan
+            audit seluruh catatan belanja kasir &amp; owner.
+          </p>
+        </div>
+
+        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2 text-right">
+          <div className="text-[10px] font-bold text-rose-700 uppercase">Total Periode Dipilih</div>
+          <div className="font-mono text-sm font-black text-rose-800">
+            {formatRupiah(totalAmount)}
+          </div>
+        </div>
+      </div>
+
+      <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        {/* Form Input Expense */}
+        <form onSubmit={handleSubmit} className="lg:col-span-1 space-y-3 text-xs">
+          <div>
+            <label htmlFor={descInputId} className="block font-bold text-stone-700 uppercase">
+              Keterangan Belanja *
+            </label>
+            <input
+              id={descInputId}
+              data-testid="owner-expense-description-input"
+              type="text"
+              required
+              placeholder="Contoh: Beli 3 galon air mineral"
+              value={description}
+              onChange={(e) => setDescription(e.target.value)}
+              className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-medium text-stone-900"
+            />
+          </div>
+
+          <div className="grid grid-cols-2 gap-2.5">
+            <div>
+              <label htmlFor={categorySelectId} className="block font-bold text-stone-700 uppercase">
+                Kategori
+              </label>
+              <select
+                id={categorySelectId}
+                value={category}
+                onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
+                className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-medium text-stone-900"
+              >
+                {Object.entries(EXPENSE_CAT_LABELS).map(([k, lbl]) => (
+                  <option key={k} value={k}>
+                    {lbl}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            <div>
+              <label htmlFor={paymentSelectId} className="block font-bold text-stone-700 uppercase">
+                Sumber Kas
+              </label>
+              <select
+                id={paymentSelectId}
+                value={paymentMethod}
+                onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
+                className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-medium text-stone-900"
+              >
+                {PAYMENT_OPTIONS.map((opt) => (
+                  <option key={opt.value} value={opt.value}>
+                    {opt.label}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label htmlFor={amountInputId} className="block font-bold text-stone-700 uppercase">
+              Nominal Pengeluaran (Rp) *
+            </label>
+            <input
+              id={amountInputId}
+              data-testid="owner-expense-amount-input"
+              type="text"
+              inputMode="numeric"
+              required
+              placeholder="25000"
+              value={amountRaw}
+              onChange={(e) => setAmountRaw(e.target.value.replace(/\D/g, ''))}
+              className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-mono text-base font-bold text-stone-900"
+            />
+            {parsedAmount > 0 && (
+              <span className="mt-0.5 block font-mono text-[11px] font-semibold text-stone-500">
+                Terbaca: {formatRupiah(parsedAmount)}
+              </span>
+            )}
+          </div>
+
+          {formError && (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 font-semibold text-red-700">
+              {formError}
+            </div>
+          )}
+
+          {formSuccess && (
+            <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 font-semibold text-emerald-700">
+              {formSuccess}
+            </div>
+          )}
+
+          <button
+            type="submit"
+            data-testid="owner-submit-expense-button"
+            disabled={isSubmitting}
+            className="w-full rounded-xl bg-stone-900 py-3 font-bold text-white shadow-sm hover:bg-stone-800 disabled:opacity-50"
+          >
+            {isSubmitting ? 'Menyimpan...' : 'Catat Pengeluaran Owner'}
+          </button>
+        </form>
+
+        {/* Append-Only Expense History Table */}
+        <div className="lg:col-span-2 space-y-3 text-xs">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2">
+              <input
+                type="date"
+                aria-label="Tanggal awal pengeluaran"
+                value={fromDate}
+                onChange={(e) => setFromDate(e.target.value)}
+                className="rounded-xl border border-stone-300 px-2.5 py-1.5 font-medium"
+              />
+              <span className="text-stone-400">s/d</span>
+              <input
+                type="date"
+                aria-label="Tanggal akhir pengeluaran"
+                value={toDate}
+                onChange={(e) => setToDate(e.target.value)}
+                className="rounded-xl border border-stone-300 px-2.5 py-1.5 font-medium"
+              />
+              <button
+                type="button"
+                onClick={() => void loadExpenses()}
+                disabled={isLoadingList}
+                className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
+              >
+                {isLoadingList ? 'Memuat...' : 'Filter'}
+              </button>
+            </div>
+          </div>
+
+          {listError && (
+            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 font-semibold text-red-700">
+              {listError}
+            </div>
+          )}
+
+          <div
+            tabIndex={0}
+            role="region"
+            aria-labelledby={headingId}
+            className="overflow-x-auto max-h-72 rounded-2xl border border-stone-200"
+          >
+            <table className="w-full min-w-[540px] border-collapse text-left text-xs">
+              <thead className="sticky top-0 z-10 bg-stone-50 border-b border-stone-200">
+                <tr className="font-bold text-stone-600 uppercase">
+                  <th scope="col" className="py-2.5 px-3 bg-stone-50">Waktu (WIB)</th>
+                  <th scope="col" className="py-2.5 px-3 bg-stone-50">Keterangan</th>
+                  <th scope="col" className="py-2.5 px-3 bg-stone-50">Kategori / Kas</th>
+                  <th scope="col" className="py-2.5 px-3 bg-stone-50">Pencatat</th>
+                  <th scope="col" className="py-2.5 px-3 bg-stone-50 text-right">Nominal</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-stone-100">
+                {expenses.length === 0 ? (
+                  <tr>
+                    <td colSpan={5} className="py-6 text-center text-stone-500">
+                      Belum ada catatan belanja mendadak pada periode ini.
+                    </td>
+                  </tr>
+                ) : (
+                  expenses.map((exp) => (
+                    <tr key={exp.id} className="hover:bg-stone-50/60">
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-stone-600">
+                        {formatWibTimestamp(exp.created_at)}
+                      </td>
+                      <td className="py-2.5 px-3 font-bold text-stone-900">{exp.description}</td>
+                      <td className="py-2.5 px-3 text-[11px] text-stone-700">
+                        {EXPENSE_CAT_LABELS[exp.category] || exp.category} •{' '}
+                        <span className="font-mono font-bold">{exp.payment_method}</span>
+                      </td>
+                      <td className="py-2.5 px-3 text-stone-600">
+                        {exp.created_by_name_snapshot}
+                      </td>
+                      <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700">
+                        {formatRupiah(exp.amount)}
+                      </td>
+                    </tr>
+                  ))
+                )}
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </div>
+    </section>
+  );
+};
