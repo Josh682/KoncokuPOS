@@ -127,29 +127,61 @@ export function createLocalDatabase(dbFilePath: string) {
     },
   };
 
-  const inMemoryStorage = new Map<string, ArrayBuffer>();
+  const MAX_IN_MEMORY_OBJECTS = 200;
+  const inMemoryStorage = new Map<string, Uint8Array>();
   const mockBucket: any = {
-    async put(key: string, value: ArrayBuffer) {
-      inMemoryStorage.set(key, value);
+    async put(key: string, value: ArrayBuffer | ArrayBufferView) {
+      const bytes =
+        value instanceof ArrayBuffer
+          ? new Uint8Array(value.slice(0))
+          : new Uint8Array(value.buffer.slice(value.byteOffset, value.byteOffset + value.byteLength));
+      if (inMemoryStorage.has(key)) {
+        inMemoryStorage.delete(key);
+      } else if (inMemoryStorage.size >= MAX_IN_MEMORY_OBJECTS) {
+        const oldestKey = inMemoryStorage.keys().next().value;
+        if (oldestKey !== undefined) {
+          inMemoryStorage.delete(oldestKey);
+        }
+      }
+      inMemoryStorage.set(key, bytes);
       return { key };
     },
     async get(key: string) {
-      const buf = inMemoryStorage.get(key);
-      if (!buf) return null;
+      const bytes = inMemoryStorage.get(key);
+      if (!bytes) return null;
+      const copy = new Uint8Array(bytes);
       return {
-        body: buf,
+        body: new ReadableStream({
+          start(controller) {
+            controller.enqueue(copy);
+            controller.close();
+          },
+        }),
         httpEtag: 'local-dev-etag',
         writeHttpMetadata: () => {},
       };
     },
   };
 
+  const hasTelegramEnv = Boolean(
+    process.env.TELEGRAM_BOT_TOKEN &&
+      process.env.TELEGRAM_OWNER_CHAT_ID &&
+      process.env.NOTIFICATION_PROVIDER !== 'mock'
+  );
+
   const env: Env = {
     DB: d1,
     BUCKET: mockBucket,
-    SYSTEM_SECRET: 'koncoku_dev_jwt_secret_key_2026',
-    NOTIFICATION_PROVIDER: 'mock',
-    NOTIFICATION_PROVIDER_INSTANCE: new MockNotificationProvider(),
+    SYSTEM_SECRET: process.env.SYSTEM_SECRET || 'koncoku_dev_jwt_secret_key_2026',
+    NOTIFICATION_PROVIDER: hasTelegramEnv ? 'telegram' : 'mock',
+    ...(hasTelegramEnv
+      ? {
+          TELEGRAM_BOT_TOKEN: process.env.TELEGRAM_BOT_TOKEN,
+          TELEGRAM_OWNER_CHAT_ID: process.env.TELEGRAM_OWNER_CHAT_ID,
+        }
+      : {
+          NOTIFICATION_PROVIDER_INSTANCE: new MockNotificationProvider(),
+        }),
   };
 
   return { d1, sqlite, env };
@@ -157,18 +189,55 @@ export function createLocalDatabase(dbFilePath: string) {
 
 const { env } = createLocalDatabase(dbFile);
 
+const MAX_REQUEST_BODY_BYTES = 10 * 1024 * 1024; // 10 MB dev safety limit
+
 const server = http.createServer((req, res) => {
   const protocol = req.headers['x-forwarded-proto'] || 'http';
   const host = req.headers.host || `localhost:${PORT}`;
   const url = new URL(req.url || '/', `${protocol}://${host}`);
 
   const chunks: Buffer[] = [];
-  req.on('data', (chunk) => chunks.push(chunk));
+  let totalBytes = 0;
+  let aborted = false;
+
+  req.on('error', (err) => {
+    aborted = true;
+    chunks.length = 0;
+    console.warn('[API Request Error]:', err);
+    if (!res.headersSent) {
+      res.statusCode = 400;
+      res.end();
+    }
+  });
+
+  req.on('data', (chunk: Buffer) => {
+    if (aborted) return;
+    totalBytes += chunk.length;
+    if (totalBytes > MAX_REQUEST_BODY_BYTES) {
+      aborted = true;
+      chunks.length = 0;
+      if (!res.headersSent) {
+        res.statusCode = 413;
+        res.setHeader('Content-Type', 'application/json');
+        res.end(
+          JSON.stringify({
+            error: { code: 'PAYLOAD_TOO_LARGE', message: 'Request payload terlalu besar' },
+          })
+        );
+      }
+      req.destroy();
+      return;
+    }
+    chunks.push(chunk);
+  });
+
   req.on('end', async () => {
+    if (aborted) return;
     const body =
       chunks.length > 0 && req.method !== 'GET' && req.method !== 'HEAD'
         ? Buffer.concat(chunks)
         : undefined;
+    chunks.length = 0;
 
     const webHeaders = new Headers();
     for (const [key, val] of Object.entries(req.headers)) {

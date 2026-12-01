@@ -15,6 +15,7 @@ export interface SqliteSyncLike {
 export interface ApplyMigrationsOptions {
   migrationsDir: string;
   seed?: boolean;
+  seedPath?: string;
 }
 
 /**
@@ -55,6 +56,11 @@ export function applyMigrations(
     .filter((file) => /^\d{4}_.*\.sql$/.test(file))
     .sort();
 
+  const fkState = sqlite.prepare('PRAGMA foreign_keys').get() as
+    | { foreign_keys?: number }
+    | undefined;
+  const wasFkEnabled = Boolean(fkState?.foreign_keys);
+
   const newlyApplied: string[] = [];
 
   for (const file of migrationFiles) {
@@ -62,6 +68,9 @@ export function applyMigrations(
       continue;
     }
     const sql = fs.readFileSync(path.join(opts.migrationsDir, file), 'utf8');
+    if (wasFkEnabled) {
+      sqlite.exec('PRAGMA foreign_keys = OFF;');
+    }
     sqlite.exec('BEGIN TRANSACTION;');
     try {
       sqlite.exec(sql);
@@ -69,17 +78,35 @@ export function applyMigrations(
         .prepare('INSERT INTO _local_migrations (name, applied_at) VALUES (?, ?)')
         .run(file, Date.now());
       sqlite.exec('COMMIT;');
+      const fkViolations = sqlite.prepare('PRAGMA foreign_key_check').all();
+      if (fkViolations.length > 0) {
+        throw new Error(`FOREIGN KEY constraint failed after migration ${file}`);
+      }
       newlyApplied.push(file);
     } catch (err) {
-      sqlite.exec('ROLLBACK;');
+      try {
+        sqlite.exec('ROLLBACK;');
+      } catch {
+        // ignore if already rolled back
+      }
       throw err;
+    } finally {
+      if (wasFkEnabled) {
+        sqlite.exec('PRAGMA foreign_keys = ON;');
+      }
     }
   }
 
   if (opts.seed && isFreshDb) {
-    const seedPath = path.join(opts.migrationsDir, 'seed.sql');
-    if (fs.existsSync(seedPath)) {
-      sqlite.exec(fs.readFileSync(seedPath, 'utf8'));
+    const candidateSeedPaths = [
+      opts.seedPath,
+      path.resolve(opts.migrationsDir, '../seeds/seed.sql'),
+      path.join(opts.migrationsDir, 'seed.sql'),
+    ].filter((value): value is string => Boolean(value));
+
+    const resolvedSeedPath = candidateSeedPaths.find((candidate) => fs.existsSync(candidate));
+    if (resolvedSeedPath) {
+      sqlite.exec(fs.readFileSync(resolvedSeedPath, 'utf8'));
     }
   }
 
