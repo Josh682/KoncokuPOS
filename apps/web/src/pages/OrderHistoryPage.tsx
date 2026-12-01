@@ -510,7 +510,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 {tx.customer_membership_snapshot}
                               </span>
                             )}
-                            {tx.order_type && (
+                            {tx.order_type && tx.customer_membership_snapshot !== 'KOMPENI' && (
                               <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[9px] font-bold text-stone-700">
                                 {tx.order_type === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
                               </span>
@@ -736,7 +736,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                   {tx.customer_membership_snapshot}
                                 </span>
                               )}
-                              {tx.order_type && (
+                              {tx.order_type && tx.customer_membership_snapshot !== 'KOMPENI' && (
                                 <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[9px] font-bold text-stone-700">
                                   {tx.order_type === 'TAKEAWAY' ? 'Takeaway' : 'Dine In'}
                                 </span>

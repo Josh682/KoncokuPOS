@@ -244,7 +244,7 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
       total_amount: 36000,
       customer_name_snapshot: 'Kedai Mitra',
       customer_phone_snapshot: '628123456789',
-      customer_membership_snapshot: 'KOMPENI',
+      customer_membership_snapshot: 'KONCO',
       cashier_name: 'Kasir Shift',
       items: [
         {

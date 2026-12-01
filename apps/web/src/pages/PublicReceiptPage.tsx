@@ -182,7 +182,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
             </span>
           </div>
 
-          {receipt.order_type && (
+          {receipt.order_type && receipt.customer_membership_snapshot !== 'KOMPENI' && (
             <div className="flex justify-between">
               <span>Tipe Pesanan:</span>
               <span className="rounded bg-stone-100 px-1.5 py-0.5 text-[10px] font-bold text-stone-800">

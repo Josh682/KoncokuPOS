@@ -215,4 +215,34 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
     expect(modalHtml).toContain('data-testid="retry-void-button"');
     expect(modalHtml).toContain('Ajukan Void Ulang');
   });
+
+  it('does not render Dine In or Takeaway badge for KOMPENI transactions in OrderHistoryPage', () => {
+    const kompeniTxId = '01931000-0000-7000-8000-000000000097';
+    const html = renderToStaticMarkup(
+      <OrderHistoryPage
+        initialTransactions={[
+          {
+            id: kompeniTxId,
+            invoice_number: 'KCK-261201-0007',
+            created_at: Date.now() - 60_000,
+            status: 'COMPLETED',
+            order_status: 'PROCESSING',
+            order_type: 'DINE_IN',
+            payment_method: 'CASH',
+            total_amount: 50000,
+            customer_name_snapshot: 'kopian',
+            customer_membership_snapshot: 'KOMPENI',
+            cashier_name: 'Owner Koncoku',
+            items_count: 1,
+            items_summary: '1.0x Roasted Beans',
+          },
+        ]}
+      />
+    );
+
+    expect(html).toContain('kopian');
+    expect(html).toContain('KOMPENI');
+    expect(html).not.toContain('Dine In');
+    expect(html).not.toContain('Takeaway');
+  });
 });
