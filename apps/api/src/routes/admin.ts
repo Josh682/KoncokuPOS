@@ -9,17 +9,39 @@ import {
   type CustomerEntity,
   type AdminCustomersByMembershipResponse,
   type AdminReportSummary,
+  type ReportPeriodComparison,
   type InventoryLogWithDetails,
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
+import { saveProductImage, serveProductImage } from '../utils/images';
 import { parseDateRangeParams } from '../utils/dateRange';
 import { adminUsersRouter } from './adminUsers';
 import { adminDiscountsRouter } from './adminDiscounts';
 import { adminReportsRouter } from './adminReports';
 
 export const adminRouter = new Hono<AppContext>();
+
+function isUniqueSkuError(err: unknown): boolean {
+  const msg = String((err as Error)?.message || '');
+  return msg.includes('UNIQUE constraint failed') && msg.toLowerCase().includes('sku');
+}
+
+function isWebpMagicBytes(buf: ArrayBuffer): boolean {
+  if (buf.byteLength < 12) return false;
+  const bytes = new Uint8Array(buf, 0, 12);
+  return (
+    bytes[0] === 0x52 &&
+    bytes[1] === 0x49 &&
+    bytes[2] === 0x46 &&
+    bytes[3] === 0x46 &&
+    bytes[8] === 0x57 &&
+    bytes[9] === 0x45 &&
+    bytes[10] === 0x42 &&
+    bytes[11] === 0x50
+  );
+}
 
 // Enforce Owner-only access for all /api/admin/* endpoints
 adminRouter.use('*', requireAuth(), requireRole(['OWNER']));
@@ -153,7 +175,20 @@ adminRouter.post('/products', async (c) => {
       .bind(now)
   );
 
-  await c.env.DB.batch(statements);
+  try {
+    await c.env.DB.batch(statements);
+  } catch (err: unknown) {
+    if (isUniqueSkuError(err)) {
+      return errorResponse(
+        c,
+        409,
+        'SKU_ALREADY_EXISTS',
+        `Produk dengan SKU '${data.sku}' sudah terdaftar di katalog`,
+        { sku: data.sku }
+      );
+    }
+    throw err;
+  }
 
   const createdProduct: ProductEntity = {
     id: productId,
@@ -231,6 +266,7 @@ adminRouter.patch('/products/:id', async (c) => {
   }
 
   const now = Date.now();
+  const user = c.get('user')!;
   const nextSku = data.sku ?? existing.sku;
   const nextName = data.name ?? existing.name;
   const nextCategory = data.category ?? existing.category;
@@ -238,35 +274,87 @@ adminRouter.patch('/products/:id', async (c) => {
   const nextSellPrice = data.sell_price ?? existing.sell_price;
   const nextCostPrice = data.cost_price ?? existing.cost_price;
   const nextUnit = data.unit ?? existing.unit;
+  const shouldUpdateStock =
+    nextInventoryType === 'TRACKED_STOCK' && data.stock_qty !== undefined;
+  const nextStockQty = shouldUpdateStock ? data.stock_qty! : existing.stock_qty;
   const nextIsAvailable = data.is_available ?? existing.is_available;
   const nextImageUrl = data.image_url !== undefined ? data.image_url : existing.image_url;
 
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const statements: any[] = [];
 
-  // Update product row
+  // Record append-only OPNAME_ADJUST with live SQL qty_delta BEFORE setting stock_qty
+  if (shouldUpdateStock && nextStockQty !== existing.stock_qty) {
+    statements.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO inventory_logs (
+             id, product_id, transaction_id, change_type, qty_delta,
+             stock_after, notes, created_by, created_at
+           )
+           SELECT ?, id, NULL, 'OPNAME_ADJUST', ? - stock_qty, ?, ?, ?, ?
+           FROM products
+           WHERE id = ? AND stock_qty != ?`
+        )
+        .bind(
+          generateUUIDv7(),
+          nextStockQty,
+          nextStockQty,
+          'Penyesuaian stok via edit produk',
+          user.id,
+          now,
+          productId,
+          nextStockQty
+        )
+    );
+  }
+
+  // Update product row (omit stock_qty when unchanged so concurrent sales are never overwritten)
   statements.push(
-    c.env.DB
-      .prepare(
-        `UPDATE products
-         SET sku = ?, name = ?, category = ?, inventory_type = ?,
-             sell_price = ?, cost_price = ?, unit = ?, is_available = ?,
-             image_url = ?, version = version + 1, updated_at = ?
-         WHERE id = ?`
-      )
-      .bind(
-        nextSku,
-        nextName,
-        nextCategory,
-        nextInventoryType,
-        nextSellPrice,
-        nextCostPrice,
-        nextUnit,
-        nextIsAvailable,
-        nextImageUrl,
-        now,
-        productId
-      )
+    shouldUpdateStock
+      ? c.env.DB
+          .prepare(
+            `UPDATE products
+             SET sku = ?, name = ?, category = ?, inventory_type = ?,
+                 sell_price = ?, cost_price = ?, unit = ?, stock_qty = ?,
+                 is_available = ?, image_url = ?, version = version + 1, updated_at = ?
+             WHERE id = ?`
+          )
+          .bind(
+            nextSku,
+            nextName,
+            nextCategory,
+            nextInventoryType,
+            nextSellPrice,
+            nextCostPrice,
+            nextUnit,
+            nextStockQty,
+            nextIsAvailable,
+            nextImageUrl,
+            now,
+            productId
+          )
+      : c.env.DB
+          .prepare(
+            `UPDATE products
+             SET sku = ?, name = ?, category = ?, inventory_type = ?,
+                 sell_price = ?, cost_price = ?, unit = ?,
+                 is_available = ?, image_url = ?, version = version + 1, updated_at = ?
+             WHERE id = ?`
+          )
+          .bind(
+            nextSku,
+            nextName,
+            nextCategory,
+            nextInventoryType,
+            nextSellPrice,
+            nextCostPrice,
+            nextUnit,
+            nextIsAvailable,
+            nextImageUrl,
+            now,
+            productId
+          )
   );
 
   // INVARIAN SINKRONISASI: Increment global catalog_version in system_meta
@@ -281,9 +369,27 @@ adminRouter.patch('/products/:id', async (c) => {
       .bind(now)
   );
 
-  await c.env.DB.batch(statements);
+  try {
+    await c.env.DB.batch(statements);
+  } catch (err: unknown) {
+    if (isUniqueSkuError(err)) {
+      return errorResponse(
+        c,
+        409,
+        'SKU_ALREADY_EXISTS',
+        `Produk dengan SKU '${nextSku}' sudah terdaftar`,
+        { sku: nextSku }
+      );
+    }
+    throw err;
+  }
 
-  const updatedProduct: ProductEntity = {
+  const latestProduct = await c.env.DB
+    .prepare('SELECT * FROM products WHERE id = ?')
+    .bind(productId)
+    .first<ProductEntity>();
+
+  const updatedProduct: ProductEntity = latestProduct || {
     ...existing,
     sku: nextSku,
     name: nextName,
@@ -292,6 +398,7 @@ adminRouter.patch('/products/:id', async (c) => {
     sell_price: nextSellPrice,
     cost_price: nextCostPrice,
     unit: nextUnit,
+    stock_qty: nextStockQty,
     is_available: nextIsAvailable,
     image_url: nextImageUrl,
     version: existing.version + 1,
@@ -357,53 +464,40 @@ adminRouter.post('/products/bulk-import', async (c) => {
     const existing = existingBySku.get(item.sku);
     if (existing) {
       updatedCount += 1;
-      const nextSellPrice = item.sell_price;
-      const nextImageUrl = item.image_url !== undefined ? item.image_url : existing.image_url;
-      statements.push(
-        c.env.DB
-          .prepare(
-            `UPDATE products
-             SET name = ?, category = ?, inventory_type = ?,
-                 cost_price = ?, sell_price = ?, image_url = ?, version = version + 1, updated_at = ?
-             WHERE id = ?`
-          )
-          .bind(
-            item.name,
-            item.category,
-            item.inventory_type,
-            item.cost_price,
-            nextSellPrice,
-            nextImageUrl,
-            now,
-            existing.id
-          )
-      );
     } else {
       createdCount += 1;
-      const newId = generateUUIDv7();
-      const initialSellPrice = item.sell_price;
-      const initialImageUrl = item.image_url ?? null;
-      statements.push(
-        c.env.DB
-          .prepare(
-            `INSERT INTO products (
-               id, sku, name, category, inventory_type, sell_price, cost_price,
-               stock_qty, unit, is_available, image_url, version, updated_at
-             ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'pcs', 1, ?, 1, ?)`
-          )
-          .bind(
-            newId,
-            item.sku,
-            item.name,
-            item.category,
-            item.inventory_type,
-            initialSellPrice,
-            item.cost_price,
-            initialImageUrl,
-            now
-          )
-      );
     }
+
+    // Atomic upsert prevents SKU collision race under concurrent bulk imports
+    statements.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO products (
+             id, sku, name, category, inventory_type, sell_price, cost_price,
+             stock_qty, unit, is_available, image_url, version, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, 0, 'pcs', 1, ?, 1, ?)
+           ON CONFLICT(sku) DO UPDATE SET
+             name = excluded.name,
+             category = excluded.category,
+             inventory_type = excluded.inventory_type,
+             cost_price = excluded.cost_price,
+             sell_price = excluded.sell_price,
+             image_url = COALESCE(excluded.image_url, products.image_url),
+             version = version + 1,
+             updated_at = excluded.updated_at`
+        )
+        .bind(
+          existing?.id ?? generateUUIDv7(),
+          item.sku,
+          item.name,
+          item.category,
+          item.inventory_type,
+          item.sell_price,
+          item.cost_price,
+          item.image_url ?? null,
+          now
+        )
+    );
   }
 
   statements.push(
@@ -536,40 +630,76 @@ adminRouter.post('/inventory/adjust', async (c) => {
   }
 
   const now = Date.now();
+  const logId = generateUUIDv7();
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const statements: any[] = [];
 
-  // Update product stock_qty and version
-  statements.push(
-    c.env.DB
-      .prepare(
-        `UPDATE products
-         SET stock_qty = ?, version = version + 1, updated_at = ?
-         WHERE id = ?`
-      )
-      .bind(stockAfter, now, product_id)
-  );
+  if (change_type === 'RESTOCK') {
+    // Relative SQL update preserves concurrent checkout deductions
+    statements.push(
+      c.env.DB
+        .prepare(
+          `UPDATE products
+           SET stock_qty = stock_qty + ?, version = version + 1, updated_at = ?
+           WHERE id = ?`
+        )
+        .bind(qtyDelta, now, product_id)
+    );
 
-  // Append-Only Inventory Log
-  statements.push(
-    c.env.DB
-      .prepare(
-        `INSERT INTO inventory_logs (
-           id, product_id, transaction_id, change_type, qty_delta,
-           stock_after, notes, created_by, created_at
-         ) VALUES (?, ?, NULL, ?, ?, ?, ?, ?, ?)`
-      )
-      .bind(
-        generateUUIDv7(),
-        product_id,
-        change_type,
-        qtyDelta,
-        stockAfter,
-        notes || (change_type === 'RESTOCK' ? 'Restock manual' : 'Stock opname fisik'),
-        user.id,
-        now
-      )
-  );
+    statements.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO inventory_logs (
+             id, product_id, transaction_id, change_type, qty_delta,
+             stock_after, notes, created_by, created_at
+           )
+           SELECT ?, id, NULL, 'RESTOCK', ?, stock_qty, ?, ?, ?
+           FROM products
+           WHERE id = ?`
+        )
+        .bind(
+          logId,
+          qtyDelta,
+          notes || 'Restock manual',
+          user.id,
+          now,
+          product_id
+        )
+    );
+  } else {
+    // OPNAME_ADJUST: compute live qty_delta in SQL before setting stock_qty = amount
+    statements.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO inventory_logs (
+             id, product_id, transaction_id, change_type, qty_delta,
+             stock_after, notes, created_by, created_at
+           )
+           SELECT ?, id, NULL, 'OPNAME_ADJUST', ? - stock_qty, ?, ?, ?, ?
+           FROM products
+           WHERE id = ?`
+        )
+        .bind(
+          logId,
+          stockAfter,
+          stockAfter,
+          notes || 'Stock opname fisik',
+          user.id,
+          now,
+          product_id
+        )
+    );
+
+    statements.push(
+      c.env.DB
+        .prepare(
+          `UPDATE products
+           SET stock_qty = ?, version = version + 1, updated_at = ?
+           WHERE id = ?`
+        )
+        .bind(stockAfter, now, product_id)
+    );
+  }
 
   // INVARIAN SINKRONISASI: Increment global catalog_version in system_meta
   statements.push(
@@ -585,12 +715,17 @@ adminRouter.post('/inventory/adjust', async (c) => {
 
   await c.env.DB.batch(statements);
 
+  const committedLog = await c.env.DB
+    .prepare('SELECT qty_delta, stock_after FROM inventory_logs WHERE id = ?')
+    .bind(logId)
+    .first<{ qty_delta: number; stock_after: number }>();
+
   return c.json({
     success: true,
     product_id,
     change_type,
-    qty_delta: qtyDelta,
-    stock_after: stockAfter,
+    qty_delta: committedLog?.qty_delta ?? qtyDelta,
+    stock_after: committedLog?.stock_after ?? stockAfter,
     notes: notes ?? null,
   });
 });
@@ -601,10 +736,25 @@ adminRouter.post('/inventory/adjust', async (c) => {
  */
 adminRouter.post('/upload-image', async (c) => {
   const contentType = c.req.header('content-type') || '';
+  const contentLengthHeader = c.req.header('content-length');
   let imageBuffer: ArrayBuffer | null = null;
   let mimeType = '';
 
   const MAX_BYTES = 40960; // 40KB (40 * 1024)
+  const MAX_MULTIPART_ENVELOPE_BYTES = 102400; // Guard against multi-MB payload buffering before parsing
+
+  if (contentLengthHeader) {
+    const parsedLength = Number(contentLengthHeader);
+    if (Number.isFinite(parsedLength) && parsedLength > MAX_MULTIPART_ENVELOPE_BYTES) {
+      return errorResponse(
+        c,
+        400,
+        'IMAGE_TOO_LARGE',
+        `Ukuran permintaan (${parsedLength} bytes) melebihi batas maksimal upload 40KB`,
+        { max_bytes: MAX_BYTES, size: parsedLength }
+      );
+    }
+  }
 
   if (contentType.includes('multipart/form-data')) {
     const formData = await c.req.formData();
@@ -644,28 +794,22 @@ adminRouter.post('/upload-image', async (c) => {
     );
   }
 
-  if (mimeType !== 'image/webp') {
+  if (mimeType !== 'image/webp' || !isWebpMagicBytes(imageBuffer)) {
     return errorResponse(
       c,
       400,
       'INVALID_IMAGE_FORMAT',
-      `Tipe MIME '${mimeType}' tidak didukung. Wajib menggunakan format 'image/webp'`,
+      `Tipe MIME atau header biner tidak valid. Wajib menggunakan file WebP asli ('image/webp')`,
       { required_mime: 'image/webp', provided_mime: mimeType }
     );
   }
 
   const key = `products/${generateUUIDv7()}.webp`;
 
-  // Put to R2 bucket if available
-  if (c.env.BUCKET) {
-    await c.env.BUCKET.put(key, imageBuffer, {
-      httpMetadata: {
-        contentType: 'image/webp',
-      },
-    });
-  }
+  // Store to R2 bucket if available, otherwise fall back to D1
+  await saveProductImage(c.env, key, imageBuffer, 'image/webp');
 
-  const baseUrl = c.env.R2_PUBLIC_BASE_URL?.replace(/\/$/, '') || '/api/admin/images';
+  const baseUrl = c.env.R2_PUBLIC_BASE_URL?.replace(/\/$/, '') || '/api/images';
   const publicUrl = `${baseUrl}/${key}`;
 
   return c.json({
@@ -680,22 +824,7 @@ adminRouter.post('/upload-image', async (c) => {
  */
 adminRouter.get('/images/:key{.*}', async (c) => {
   const key = c.req.param('key');
-  if (!c.env.BUCKET) {
-    return c.text('Image storage bucket is not configured', 503);
-  }
-
-  const object = await c.env.BUCKET.get(key);
-  if (!object) {
-    return errorResponse(c, 404, 'NOT_FOUND', 'Gambar tidak ditemukan');
-  }
-
-  const headers = new Headers();
-  object.writeHttpMetadata(headers);
-  headers.set('etag', object.httpEtag);
-  headers.set('Content-Type', 'image/webp');
-  headers.set('Cache-Control', 'public, max-age=31536000, immutable');
-
-  return new Response(object.body, { headers });
+  return serveProductImage(c, key);
 });
 
 /**
@@ -725,7 +854,7 @@ adminRouter.get('/reports/summary', async (c) => {
       id: string;
       total_amount: number;
       total_cost_amount: number;
-      payment_method: 'CASH' | 'QRIS' | 'TRANSFER';
+      payment_method: 'CASH' | 'QRIS' | 'TRANSFER' | 'TEMPO';
     }>();
 
   const transactions = completedTx.results || [];
@@ -736,6 +865,7 @@ adminRouter.get('/reports/summary', async (c) => {
     CASH: { count: 0, total: 0 },
     QRIS: { count: 0, total: 0 },
     TRANSFER: { count: 0, total: 0 },
+    TEMPO: { count: 0, total: 0 },
   };
 
   for (const tx of transactions) {
@@ -755,7 +885,8 @@ adminRouter.get('/reports/summary', async (c) => {
     .prepare(
       `SELECT COALESCE(SUM(amount), 0) as total_expenses
        FROM expenses
-       WHERE created_at >= ?
+       WHERE status = 'ACTIVE'
+         AND created_at >= ?
          AND created_at <= ?`
     )
     .bind(fromTimestamp, toTimestamp)
@@ -776,7 +907,58 @@ adminRouter.get('/reports/summary', async (c) => {
     .bind(fromTimestamp, toTimestamp)
     .first<{ void_count: number; void_total: number }>();
 
-  // 4. Recent Inventory Logs (Last 20)
+  // 4. Previous Equivalent Period Comparison (only when an explicit > 0 start range is given)
+  let previousPeriod: ReportPeriodComparison | undefined;
+  if (fromTimestamp > 0 && toTimestamp >= fromTimestamp) {
+    const prevTo = fromTimestamp - 1;
+    const prevFrom = Math.max(0, prevTo - (toTimestamp - fromTimestamp));
+
+    const prevTxRow = await c.env.DB
+      .prepare(
+        `SELECT COUNT(*) as total_transactions,
+                COALESCE(SUM(total_amount), 0) as total_omzet,
+                COALESCE(SUM(total_cost_amount), 0) as total_cost
+         FROM transactions
+         WHERE status = 'COMPLETED'
+           AND created_at >= ?
+           AND created_at <= ?`
+      )
+      .bind(prevFrom, prevTo)
+      .first<{
+        total_transactions: number;
+        total_omzet: number;
+        total_cost: number;
+      }>();
+
+    const prevExpRow = await c.env.DB
+      .prepare(
+        `SELECT COALESCE(SUM(amount), 0) as total_expenses
+         FROM expenses
+         WHERE status = 'ACTIVE'
+           AND created_at >= ?
+           AND created_at <= ?`
+      )
+      .bind(prevFrom, prevTo)
+      .first<{ total_expenses: number }>();
+
+    const prevOmzet = prevTxRow?.total_omzet || 0;
+    const prevCost = prevTxRow?.total_cost || 0;
+    const prevGrossProfit = prevOmzet - prevCost;
+    const prevExpenses = prevExpRow?.total_expenses || 0;
+
+    previousPeriod = {
+      from: prevFrom,
+      to: prevTo,
+      total_transactions: prevTxRow?.total_transactions || 0,
+      total_omzet: prevOmzet,
+      total_cost: prevCost,
+      gross_profit: prevGrossProfit,
+      total_expenses: prevExpenses,
+      net_margin: prevGrossProfit - prevExpenses,
+    };
+  }
+
+  // 5. Recent Inventory Logs (Last 20)
   const logsResult = await c.env.DB
     .prepare(
       `SELECT l.id, l.product_id, COALESCE(p.name, 'Produk Dihapus') as product_name,
@@ -802,6 +984,7 @@ adminRouter.get('/reports/summary', async (c) => {
     gross_profit: grossProfit,
     total_expenses: totalExpenses,
     net_margin: netMargin,
+    ...(previousPeriod ? { previous_period: previousPeriod } : {}),
     payment_breakdown: paymentBreakdown,
     total_void_transactions: voidResult?.void_count || 0,
     total_void_amount: voidResult?.void_total || 0,

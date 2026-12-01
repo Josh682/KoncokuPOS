@@ -1,8 +1,11 @@
 import { Hono } from 'hono';
 import type { LocalCustomer } from '@koncoku/shared';
 import type { AppContext } from '../types';
+import { requireAuth, requireRole } from '../middleware/auth';
 
 export const customersRouter = new Hono<AppContext>();
+
+customersRouter.use('*', requireAuth(), requireRole(['CASHIER', 'OWNER']));
 
 customersRouter.get('/search', async (c) => {
   const query = c.req.query('q')?.trim() || '';

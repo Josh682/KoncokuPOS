@@ -12,7 +12,7 @@ import { errorResponse } from '../utils/errors';
 
 export const catalogRouter = new Hono<AppContext>();
 
-catalogRouter.get('/sync', async (c) => {
+catalogRouter.get('/sync', requireAuth(), requireRole(['CASHIER', 'OWNER']), async (c) => {
   const versionParam = c.req.query('version');
   const clientVersion = versionParam !== undefined ? parseInt(versionParam, 10) : null;
 
@@ -142,38 +142,52 @@ catalogRouter.patch(
     const now = Date.now();
     // eslint-disable-next-line @typescript-eslint/no-explicit-any
     const statements: any[] = [];
+    const shouldUpdateStock =
+      existing.inventory_type === 'TRACKED_STOCK' && data.stock_qty !== undefined;
 
-    statements.push(
-      c.env.DB
-        .prepare(
-          `UPDATE products
-           SET is_available = ?, stock_qty = ?, version = version + 1, updated_at = ?
-           WHERE id = ?`
-        )
-        .bind(nextIsAvailable, nextStockQty, now, productId)
-    );
-
-    if (existing.inventory_type === 'TRACKED_STOCK' && nextStockQty !== existing.stock_qty) {
-      const qtyDelta = nextStockQty - existing.stock_qty;
+    // Insert OPNAME_ADJUST log BEFORE updating stock_qty so qty_delta reflects live SQL stock
+    if (shouldUpdateStock && nextStockQty !== existing.stock_qty) {
       statements.push(
         c.env.DB
           .prepare(
             `INSERT INTO inventory_logs (
                id, product_id, transaction_id, change_type, qty_delta,
                stock_after, notes, created_by, created_at
-             ) VALUES (?, ?, NULL, 'OPNAME_ADJUST', ?, ?, ?, ?, ?)`
+             )
+             SELECT ?, id, NULL, 'OPNAME_ADJUST', ? - stock_qty, ?, ?, ?, ?
+             FROM products
+             WHERE id = ? AND stock_qty != ?`
           )
           .bind(
             generateUUIDv7(),
-            productId,
-            qtyDelta,
+            nextStockQty,
             nextStockQty,
             data.notes || `Penyesuaian stok shift oleh ${user.name}`,
             user.id,
-            now
+            now,
+            productId,
+            nextStockQty
           )
       );
     }
+
+    statements.push(
+      shouldUpdateStock
+        ? c.env.DB
+            .prepare(
+              `UPDATE products
+               SET is_available = ?, stock_qty = ?, version = version + 1, updated_at = ?
+               WHERE id = ?`
+            )
+            .bind(nextIsAvailable, nextStockQty, now, productId)
+        : c.env.DB
+            .prepare(
+              `UPDATE products
+               SET is_available = ?, version = version + 1, updated_at = ?
+               WHERE id = ?`
+            )
+            .bind(nextIsAvailable, now, productId)
+    );
 
     // Atomic sync invariant: increment catalog_version
     statements.push(
@@ -189,7 +203,16 @@ catalogRouter.patch(
 
     await c.env.DB.batch(statements);
 
-    const updatedProduct: LocalProduct = {
+    const freshRow = await c.env.DB
+      .prepare(
+        `SELECT id, sku, name, category, inventory_type, sell_price, stock_qty, unit, is_available, image_url, version
+         FROM products
+         WHERE id = ?`
+      )
+      .bind(productId)
+      .first<LocalProduct>();
+
+    const updatedProduct: LocalProduct = freshRow || {
       ...existing,
       stock_qty: nextStockQty,
       is_available: nextIsAvailable,

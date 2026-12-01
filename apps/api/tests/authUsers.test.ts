@@ -65,17 +65,43 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       expect(jwt.exp - jwt.iat).toBe(12 * 3600);
       expect(jwt.username).toBe('kasir');
 
-      // Silent attendance recorded in attendance_logs
+      // Silent attendance recorded in attendance_logs with attendance_id on cashier token
+      expect(typeof jwt.attendance_id).toBe('string');
       const logs = testDb.sqlite
-        .prepare('SELECT user_id, username_snapshot, name_snapshot, login_at FROM attendance_logs')
+        .prepare('SELECT id, user_id, username_snapshot, name_snapshot, login_at, logout_at FROM attendance_logs')
         .all() as Array<any>;
       expect(logs).toHaveLength(1);
       expect(logs[0]).toMatchObject({
+        id: jwt.attendance_id,
         user_id: '01931000-0000-7000-8000-000000000002',
         username_snapshot: 'kasir',
         name_snapshot: 'Kasir Utama',
+        logout_at: null,
       });
       expect(typeof logs[0].login_at).toBe('number');
+
+      // Cashier logout stamps logout_at on the matching attendance_logs row and preserves it on replay
+      const logoutRes = await request('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${data.token}` },
+      });
+      expect(logoutRes.status).toBe(200);
+      const logoutBody = (await logoutRes.json()) as any;
+      expect(logoutBody.success).toBe(true);
+      expect(typeof logoutBody.logout_at).toBe('number');
+
+      const replayLogoutRes = await request('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${data.token}` },
+      });
+      expect(replayLogoutRes.status).toBe(200);
+      const replayLogoutBody = (await replayLogoutRes.json()) as any;
+      expect(replayLogoutBody.logout_at).toBe(logoutBody.logout_at);
+
+      const updatedLog = testDb.sqlite
+        .prepare('SELECT logout_at FROM attendance_logs WHERE id = ?')
+        .get(jwt.attendance_id) as { logout_at: number | null };
+      expect(updatedLog.logout_at).toBe(logoutBody.logout_at);
     });
 
     it('logs in owner without creating attendance log and issues 7-day token', async () => {
@@ -90,7 +116,14 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       const jwt = decodeJwtPayload(data.token);
       expect(jwt.exp - jwt.iat).toBe(7 * 24 * 3600);
 
-      // Owner login does not pollute cashier attendance_logs
+      // Owner login & logout do not pollute cashier attendance_logs
+      const ownerLogoutRes = await request('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${data.token}` },
+      });
+      expect(ownerLogoutRes.status).toBe(200);
+      expect(await ownerLogoutRes.json()).toEqual({ success: true, logout_at: null });
+
       const countRow = testDb.sqlite
         .prepare('SELECT COUNT(*) as cnt FROM attendance_logs')
         .get() as { cnt: number };
@@ -280,7 +313,11 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       const cashier2 = ((await resB.json()) as any).user;
 
       await loginAs('kasir', '1234');
-      await loginAs('kasir.dua', '7777');
+      const cashier2Login = (await (await loginAs('kasir.dua', '7777')).json()) as any;
+      await request('/api/auth/logout', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cashier2Login.token}` },
+      });
 
       const allRes = await request('/api/admin/attendance', {
         headers: { Authorization: `Bearer ${ownerLogin.token}` },
@@ -296,6 +333,114 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       const filteredData = (await filteredRes.json()) as any;
       expect(filteredData.logs).toHaveLength(1);
       expect(filteredData.logs[0].username_snapshot).toBe('kasir.dua');
+      expect(typeof filteredData.logs[0].logout_at).toBe('number');
+    });
+
+    it('allows logged-in OWNER to read and update their own profile (/api/admin/owner/profile)', async () => {
+      const ownerLogin = (await (await loginAs('owner', 'owner123')).json()) as any;
+      const ownerHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerLogin.token}`,
+      };
+
+      // Read own profile
+      const getRes = await request('/api/admin/owner/profile', { headers: ownerHeaders });
+      expect(getRes.status).toBe(200);
+      const getData = (await getRes.json()) as any;
+      expect(getData.profile.username).toBe('owner');
+      expect(getData.profile.role).toBe('OWNER');
+
+      // Update own username, name & password (issues fresh token and revokes previous owner JWT)
+      const patchRes = await request('/api/admin/owner/profile', {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          username: 'owner.utama',
+          password: 'newpass99',
+          name: 'Owner Baru',
+        }),
+      });
+      expect(patchRes.status).toBe(200);
+      const patchData = (await patchRes.json()) as any;
+      expect(patchData.profile.username).toBe('owner.utama');
+      expect(patchData.profile.name).toBe('Owner Baru');
+      expect(typeof patchData.token).toBe('string');
+
+      // Previous JWT is revoked immediately (401); fresh token continues working (200)
+      expect((await request('/api/admin/owner/profile', { headers: ownerHeaders })).status).toBe(401);
+      expect(
+        (
+          await request('/api/admin/owner/profile', {
+            headers: { Authorization: `Bearer ${patchData.token}` },
+          })
+        ).status
+      ).toBe(200);
+
+      // Old password fails, new username + new password succeeds
+      expect((await loginAs('owner', 'owner123')).status).toBe(401);
+      expect((await loginAs('owner.utama', 'newpass99')).status).toBe(200);
+    });
+
+    it('immediately rejects existing JWTs when cashier is deactivated or password changed', async () => {
+      const ownerLogin = (await (await loginAs('owner', 'owner123')).json()) as any;
+      const ownerHeaders = {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${ownerLogin.token}`,
+      };
+
+      const createRes = await request('/api/admin/users', {
+        method: 'POST',
+        headers: ownerHeaders,
+        body: JSON.stringify({ username: 'kasir.revoke', password: '1122', name: 'Kasir Revoke' }),
+      });
+      expect(createRes.status).toBe(201);
+      const cashierId = ((await createRes.json()) as any).user.id;
+
+      const login1 = (await (await loginAs('kasir.revoke', '1122')).json()) as any;
+      expect(
+        (
+          await request('/api/catalog/sync', {
+            headers: { Authorization: `Bearer ${login1.token}` },
+          })
+        ).status
+      ).toBe(200);
+
+      // Password change invalidates login1 token immediately
+      await request(`/api/admin/users/${cashierId}`, {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ password: '3344' }),
+      });
+      expect(
+        (
+          await request('/api/catalog/sync', {
+            headers: { Authorization: `Bearer ${login1.token}` },
+          })
+        ).status
+      ).toBe(401);
+
+      // New login works until deactivated
+      const login2 = (await (await loginAs('kasir.revoke', '3344')).json()) as any;
+      expect(
+        (
+          await request('/api/catalog/sync', {
+            headers: { Authorization: `Bearer ${login2.token}` },
+          })
+        ).status
+      ).toBe(200);
+
+      await request(`/api/admin/users/${cashierId}`, {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ is_active: 0 }),
+      });
+      expect(
+        (
+          await request('/api/catalog/sync', {
+            headers: { Authorization: `Bearer ${login2.token}` },
+          })
+        ).status
+      ).toBe(401);
     });
   });
 });

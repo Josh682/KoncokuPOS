@@ -266,8 +266,8 @@ adminDiscountsRouter.delete('/discounts/:id', async (c) => {
   const now = Date.now();
   const hasUsage = (usageRef?.cnt || 0) > 0;
 
-  if (hasUsage) {
-    await c.env.DB.batch([
+  const softDeactivateBatch = () =>
+    c.env.DB.batch([
       c.env.DB
         .prepare('UPDATE discounts SET is_active = 0, updated_at = ? WHERE id = ?')
         .bind(now, discountId),
@@ -281,6 +281,8 @@ adminDiscountsRouter.delete('/discounts/:id', async (c) => {
         .bind(now),
     ]);
 
+  if (hasUsage) {
+    await softDeactivateBatch();
     return c.json({
       success: true,
       mode: 'SOFT_DEACTIVATED',
@@ -288,17 +290,30 @@ adminDiscountsRouter.delete('/discounts/:id', async (c) => {
     });
   }
 
-  await c.env.DB.batch([
-    c.env.DB.prepare('DELETE FROM discounts WHERE id = ?').bind(discountId),
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now),
-  ]);
+  try {
+    await c.env.DB.batch([
+      c.env.DB.prepare('DELETE FROM discounts WHERE id = ?').bind(discountId),
+      c.env.DB
+        .prepare(
+          `UPDATE system_meta
+           SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
+               updated_at = ?
+           WHERE meta_key = 'catalog_version'`
+        )
+        .bind(now),
+    ]);
+  } catch (err: unknown) {
+    const msg = String((err as Error)?.message || '');
+    if (msg.includes('FOREIGN KEY constraint failed')) {
+      await softDeactivateBatch();
+      return c.json({
+        success: true,
+        mode: 'SOFT_DEACTIVATED',
+        id: discountId,
+      });
+    }
+    throw err;
+  }
 
   return c.json({
     success: true,

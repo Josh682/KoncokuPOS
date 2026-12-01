@@ -139,7 +139,9 @@ describe('Stage 5 Backend Owner Back-Office, Stock Opname, R2 Upload & Audit Rep
       const v0 = parseInt(initialMeta.meta_value, 10);
 
       // Verify sync with v0 returns 304 Not Modified
-      const syncRes1 = await request(`/api/catalog/sync?version=${v0}`);
+      const syncRes1 = await request(`/api/catalog/sync?version=${v0}`, {
+        headers: { Authorization: `Bearer ${cashierToken}` },
+      });
       expect(syncRes1.status).toBe(304);
 
       // 2. Create a new product (POST /api/admin/products)
@@ -177,7 +179,9 @@ describe('Stage 5 Backend Owner Back-Office, Stock Opname, R2 Upload & Audit Rep
       expect(v1).toBe(v0 + 1);
 
       // Cashier sync with v0 now returns 200 OK with new version
-      const syncRes2 = await request(`/api/catalog/sync?version=${v0}`);
+      const syncRes2 = await request(`/api/catalog/sync?version=${v0}`, {
+        headers: { Authorization: `Bearer ${cashierToken}` },
+      });
       expect(syncRes2.status).toBe(200);
       const syncData2 = (await syncRes2.json()) as any;
       expect(syncData2.version).toBe(v1);
@@ -207,7 +211,9 @@ describe('Stage 5 Backend Owner Back-Office, Stock Opname, R2 Upload & Audit Rep
       expect(v2).toBe(v1 + 1);
 
       // Cashier sync with v1 returns 200 OK
-      const syncRes3 = await request(`/api/catalog/sync?version=${v1}`);
+      const syncRes3 = await request(`/api/catalog/sync?version=${v1}`, {
+        headers: { Authorization: `Bearer ${cashierToken}` },
+      });
       expect(syncRes3.status).toBe(200);
       const syncData3 = (await syncRes3.json()) as any;
       expect(syncData3.version).toBe(v2);
@@ -238,7 +244,9 @@ describe('Stage 5 Backend Owner Back-Office, Stock Opname, R2 Upload & Audit Rep
       expect(v3).toBe(v2 + 1);
 
       // Cashier sync with v3 returns 304 Not Modified
-      const syncRes4 = await request(`/api/catalog/sync?version=${v3}`);
+      const syncRes4 = await request(`/api/catalog/sync?version=${v3}`, {
+        headers: { Authorization: `Bearer ${cashierToken}` },
+      });
       expect(syncRes4.status).toBe(304);
     });
   });
@@ -357,8 +365,10 @@ describe('Stage 5 Backend Owner Back-Office, Stock Opname, R2 Upload & Audit Rep
   });
 
   describe('4. Cloudflare R2 Upload (POST /api/admin/upload-image)', () => {
-    it('accepts image/webp under 40KB and saves to R2 bucket', async () => {
-      const fakeWebpBytes = new Uint8Array(2048); // 2KB WebP buffer
+    it('accepts valid image/webp under 40KB and saves to R2 bucket', async () => {
+      const fakeWebpBytes = new Uint8Array(2048); // 2KB WebP buffer with RIFF....WEBP header
+      fakeWebpBytes.set([0x52, 0x49, 0x46, 0x46], 0);
+      fakeWebpBytes.set([0x57, 0x45, 0x42, 0x50], 8);
       const blob = new Blob([fakeWebpBytes], { type: 'image/webp' });
       const formData = new FormData();
       formData.append('image', blob, 'test.webp');
@@ -376,6 +386,26 @@ describe('Stage 5 Backend Owner Back-Office, Stock Opname, R2 Upload & Audit Rep
       expect(data.url).toBeDefined();
       expect(data.key).toMatch(/^products\/.+\.webp$/);
       expect(mockBucketObjects.has(data.key)).toBe(true);
+    });
+
+    it('rejects spoofed non-RIFF payload even when MIME is image/webp', async () => {
+      const spoofedBytes = new Uint8Array(512);
+      spoofedBytes.set([0x89, 0x50, 0x4e, 0x47], 0); // PNG signature disguised as image/webp
+      const blob = new Blob([spoofedBytes], { type: 'image/webp' });
+      const formData = new FormData();
+      formData.append('image', blob, 'spoof.webp');
+
+      const res = await request('/api/admin/upload-image', {
+        method: 'POST',
+        headers: {
+          Authorization: `Bearer ${ownerToken}`,
+        },
+        body: formData,
+      });
+
+      expect(res.status).toBe(400);
+      const data = (await res.json()) as any;
+      expect(data.error.code).toBe('INVALID_IMAGE_FORMAT');
     });
 
     it('rejects image exceeding 40KB (40960 bytes) with 400 IMAGE_TOO_LARGE', async () => {

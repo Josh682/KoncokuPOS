@@ -13,6 +13,8 @@ export interface Env {
   NOTIFICATION_PROVIDER?: 'telegram' | 'mock';
   NOTIFICATION_PROVIDER_INSTANCE?: INotificationProvider;
   NODE_ENV?: string;
+  PUBLIC_APP_URL?: string;
+  ALLOWED_ORIGINS?: string;
   ALLOW_ANONYMOUS_CHECKOUT_FOR_TEST?: string;
 }
 
@@ -21,6 +23,8 @@ export interface AuthUser {
   username?: string;
   name: string;
   role: UserRole;
+  attendance_id?: string;
+  token_version?: number;
 }
 
 export interface AppVariables {

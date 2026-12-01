@@ -7,7 +7,7 @@ import {
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
-import { parseDateRangeParams } from '../utils/dateRange';
+import { formatWibDateKey, parseDateRangeParams } from '../utils/dateRange';
 
 export const expensesRouter = new Hono<AppContext>();
 
@@ -79,6 +79,7 @@ expensesRouter.post('/', async (c) => {
     category: data.category,
     amount: data.amount,
     payment_method: data.payment_method,
+    status: 'ACTIVE',
     created_by: user.id,
     created_by_name_snapshot: user.name,
     created_at: now,
@@ -89,7 +90,7 @@ expensesRouter.post('/', async (c) => {
 
 /**
  * GET /api/expenses?from=&to=
- * Lists recorded expenses within optional [from, to] time range.
+ * Lists active (non-voided) recorded expenses within optional [from, to] time range.
  */
 expensesRouter.get('/', async (c) => {
   const { from, to } = parseDateRangeParams(
@@ -102,9 +103,12 @@ expensesRouter.get('/', async (c) => {
   const result = await c.env.DB
     .prepare(
       `SELECT id, idempotency_key, description, category, amount,
-              payment_method, created_by, created_by_name_snapshot, created_at
+              payment_method, status, created_by, created_by_name_snapshot, created_at,
+              voided_at, voided_by, voided_by_name_snapshot
        FROM expenses
-       WHERE created_at >= ? AND created_at <= ?
+       WHERE status = 'ACTIVE'
+         AND created_at >= ?
+         AND created_at <= ?
        ORDER BY created_at DESC`
     )
     .bind(from, to)
@@ -118,4 +122,57 @@ expensesRouter.get('/', async (c) => {
     total_amount: totalAmount,
     expenses,
   });
+});
+
+/**
+ * POST /api/expenses/:id/void
+ * Cancels (voids) an expense recorded today (same WIB day only), preserving append-only ledger integrity.
+ */
+expensesRouter.post('/:id/void', async (c) => {
+  const expenseId = c.req.param('id');
+  const existing = await c.env.DB
+    .prepare('SELECT * FROM expenses WHERE id = ?')
+    .bind(expenseId)
+    .first<ExpenseEntity>();
+
+  if (!existing) {
+    return errorResponse(c, 404, 'NOT_FOUND', 'Data belanja mendadak tidak ditemukan');
+  }
+
+  if (existing.status === 'VOIDED') {
+    return c.json({ expense: existing }, 200);
+  }
+
+  const now = Date.now();
+  if (formatWibDateKey(existing.created_at) !== formatWibDateKey(now)) {
+    return errorResponse(
+      c,
+      403,
+      'FORBIDDEN',
+      'Hanya belanja yang dicatat pada hari ini yang dapat dibatalkan'
+    );
+  }
+
+  const user = c.get('user')!;
+  await c.env.DB
+    .prepare(
+      `UPDATE expenses
+       SET status = 'VOIDED',
+           voided_at = ?,
+           voided_by = ?,
+           voided_by_name_snapshot = ?
+       WHERE id = ? AND status = 'ACTIVE'`
+    )
+    .bind(now, user.id, user.name, expenseId)
+    .run();
+
+  const updated: ExpenseEntity = {
+    ...existing,
+    status: 'VOIDED',
+    voided_at: now,
+    voided_by: user.id,
+    voided_by_name_snapshot: user.name,
+  };
+
+  return c.json({ expense: updated }, 200);
 });

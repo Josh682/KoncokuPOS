@@ -205,3 +205,110 @@ export function buildAnalyticsTimeBuckets(
     buckets,
   };
 }
+
+/**
+ * Builds WIB time buckets for an explicit [fromMs, toMs] date range using the chosen granularity:
+ * - WEEKLY: 1 bucket per WIB day
+ * - MONTHLY: 1 bucket per 7-day week
+ * - YEARLY: 1 bucket per calendar month
+ */
+export function buildAnalyticsTimeBucketsForRange(
+  period: 'WEEKLY' | 'MONTHLY' | 'YEARLY',
+  fromMs: number,
+  toMs: number
+): {
+  x_unit: 'DAY' | 'WEEK' | 'MONTH';
+  from: number;
+  to: number;
+  buckets: TimeBucket[];
+} {
+  const safeFrom = Math.min(fromMs, toMs);
+  const safeTo = Math.max(fromMs, toMs);
+  const rangeStartDay = startOfWibDay(safeFrom);
+  const rangeEndDay = startOfWibDay(safeTo);
+
+  if (period === 'WEEKLY') {
+    const buckets: TimeBucket[] = [];
+    const maxDays = 90;
+    let cursor = rangeStartDay;
+    let count = 0;
+    while (cursor <= rangeEndDay && count < maxDays) {
+      const end = cursor + DAY_MS - 1;
+      buckets.push({
+        bucket_key: formatWibDateKey(cursor),
+        label: formatShortWibDate(cursor),
+        start_at: Math.max(safeFrom, cursor),
+        end_at: Math.min(safeTo, end),
+      });
+      cursor += DAY_MS;
+      count += 1;
+    }
+    return {
+      x_unit: 'DAY',
+      from: safeFrom,
+      to: safeTo,
+      buckets,
+    };
+  }
+
+  if (period === 'MONTHLY') {
+    const buckets: TimeBucket[] = [];
+    let cursor = rangeStartDay;
+    let weekIdx = 1;
+    const maxWeeks = 54;
+    while (cursor <= rangeEndDay && weekIdx <= maxWeeks) {
+      const chunkEnd = Math.min(rangeEndDay + DAY_MS - 1, cursor + 7 * DAY_MS - 1);
+      const bucketStart = Math.max(safeFrom, cursor);
+      const bucketEnd = Math.min(safeTo, chunkEnd);
+      buckets.push({
+        bucket_key: `W${weekIdx}`,
+        label: `${formatShortWibDate(cursor)} - ${formatShortWibDate(chunkEnd - 1000)}`,
+        start_at: bucketStart,
+        end_at: bucketEnd,
+      });
+      cursor += 7 * DAY_MS;
+      weekIdx += 1;
+    }
+    return {
+      x_unit: 'WEEK',
+      from: safeFrom,
+      to: safeTo,
+      buckets,
+    };
+  }
+
+  // YEARLY: 1 bucket per WIB calendar month overlapping [safeFrom, safeTo]
+  const fromParts = getWibParts(safeFrom);
+  const toParts = getWibParts(safeTo);
+  const startMonthTotal = fromParts.year * 12 + (fromParts.month - 1);
+  const endMonthTotal = toParts.year * 12 + (toParts.month - 1);
+  const buckets: TimeBucket[] = [];
+  const maxMonths = 36;
+
+  for (
+    let m = startMonthTotal, count = 0;
+    m <= endMonthTotal && count < maxMonths;
+    m += 1, count += 1
+  ) {
+    const year = Math.floor(m / 12);
+    const monthIndex = m % 12;
+    const monthStart = Date.UTC(year, monthIndex, 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
+    const nextMonthStart = Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
+    const monthEnd = nextMonthStart - 1;
+    const month1To12 = monthIndex + 1;
+
+    buckets.push({
+      bucket_key: `${year}-${pad2(month1To12)}`,
+      label: formatShortWibMonth(year, month1To12),
+      start_at: Math.max(safeFrom, monthStart),
+      end_at: Math.min(safeTo, monthEnd),
+    });
+  }
+
+  return {
+    x_unit: 'MONTH',
+    from: safeFrom,
+    to: safeTo,
+    buckets,
+  };
+}

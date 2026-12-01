@@ -87,7 +87,9 @@ describe('Cashier Shift Availability & Stock Control (/api/catalog/products/:id/
     expect(disableData.product.cost_price).toBeUndefined(); // Zero-Trust HPP protection
 
     // Verify catalog_version bumped so sync returns 200 instead of 304
-    const syncRes = await request(`/api/catalog/sync?version=${startVersion}`);
+    const syncRes = await request(`/api/catalog/sync?version=${startVersion}`, {
+      headers: { Authorization: `Bearer ${cashierToken}` },
+    });
     expect(syncRes.status).toBe(200);
     const syncBody = (await syncRes.json()) as any;
     expect(syncBody.version).toBe(startVersion + 1);

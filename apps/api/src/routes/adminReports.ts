@@ -1,17 +1,20 @@
 import { Hono } from 'hono';
 import {
   AnalyticsFilterQuerySchema,
+  PaymentMethodSchema,
   type AdminAnalyticsResponse,
   type AnalyticsExpensePieSlice,
   type AnalyticsLinePoint,
   type AnalyticsPieSlice,
   type ExpenseCategory,
+  type PaymentMethod,
   type RawExportRow,
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
 import { errorResponse } from '../utils/errors';
 import {
   buildAnalyticsTimeBuckets,
+  buildAnalyticsTimeBucketsForRange,
   formatWibDateTime,
   parseDateRangeParams,
 } from '../utils/dateRange';
@@ -140,10 +143,31 @@ adminReportsRouter.get('/reports/analytics', async (c) => {
   const referenceNow =
     nowParam && !Number.isNaN(Number(nowParam)) ? Number(nowParam) : Date.now();
 
-  const { x_unit, from, to, buckets } = buildAnalyticsTimeBuckets(
-    filters.period,
-    referenceNow
-  );
+  const paymentMethodParam = c.req.query('payment_method') || 'ALL';
+  let paymentMethodFilter: PaymentMethod | 'ALL' = 'ALL';
+  if (paymentMethodParam !== 'ALL') {
+    const pmParsed = PaymentMethodSchema.safeParse(paymentMethodParam);
+    if (!pmParsed.success) {
+      return errorResponse(
+        c,
+        400,
+        'VALIDATION_ERROR',
+        'Parameter payment_method tidak valid'
+      );
+    }
+    paymentMethodFilter = pmParsed.data;
+  }
+
+  const rawFrom = c.req.query('from');
+  const rawTo = c.req.query('to');
+  const hasExplicitRange = Boolean(rawFrom && rawTo);
+  const explicitRange = hasExplicitRange
+    ? parseDateRangeParams(rawFrom, rawTo, 0, referenceNow)
+    : null;
+
+  const { x_unit, from, to, buckets } = explicitRange
+    ? buildAnalyticsTimeBucketsForRange(filters.period, explicitRange.from, explicitRange.to)
+    : buildAnalyticsTimeBuckets(filters.period, referenceNow);
 
   // Build item-level query for Pie Chart & filtered series
   const itemConditions = ["t.status = 'COMPLETED'", 't.created_at >= ?', 't.created_at <= ?'];
@@ -156,6 +180,10 @@ adminReportsRouter.get('/reports/analytics', async (c) => {
   if (filters.product_id !== 'ALL') {
     itemConditions.push('ti.product_id = ?');
     itemBindings.push(filters.product_id);
+  }
+  if (paymentMethodFilter !== 'ALL') {
+    itemConditions.push('t.payment_method = ?');
+    itemBindings.push(paymentMethodFilter);
   }
 
   const itemRowsResult = await c.env.DB
@@ -249,13 +277,20 @@ adminReportsRouter.get('/reports/analytics', async (c) => {
 
   // Always fetch impromptu operational expenses for the period so the Belanja Dadakan Pie Chart
   // stays accurate regardless of menu category/product filters.
+  const expenseConditions = ["status = 'ACTIVE'", 'created_at >= ?', 'created_at <= ?'];
+  const expenseBindings: unknown[] = [from, to];
+  if (paymentMethodFilter !== 'ALL') {
+    expenseConditions.push('payment_method = ?');
+    expenseBindings.push(paymentMethodFilter);
+  }
+
   const expenseRowsResult = await c.env.DB
     .prepare(
       `SELECT description, category, created_at, amount
        FROM expenses
-       WHERE created_at >= ? AND created_at <= ?`
+       WHERE ${expenseConditions.join(' AND ')}`
     )
-    .bind(from, to)
+    .bind(...expenseBindings)
     .all<AnalyticsExpenseDbRow>();
 
   const expenseRows = expenseRowsResult.results || [];
@@ -303,13 +338,20 @@ adminReportsRouter.get('/reports/analytics', async (c) => {
 
   if (isGlobalUnfiltered) {
     // Use transaction headers so stacked cart discounts are reflected identically to /reports/summary
+    const txConditions = ["status = 'COMPLETED'", 'created_at >= ?', 'created_at <= ?'];
+    const txBindings: unknown[] = [from, to];
+    if (paymentMethodFilter !== 'ALL') {
+      txConditions.push('payment_method = ?');
+      txBindings.push(paymentMethodFilter);
+    }
+
     const txRowsResult = await c.env.DB
       .prepare(
         `SELECT created_at, total_amount, total_cost_amount
          FROM transactions
-         WHERE status = 'COMPLETED' AND created_at >= ? AND created_at <= ?`
+         WHERE ${txConditions.join(' AND ')}`
       )
-      .bind(from, to)
+      .bind(...txBindings)
       .all<AnalyticsTxDbRow>();
 
     for (const tx of txRowsResult.results || []) {

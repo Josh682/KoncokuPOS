@@ -87,7 +87,9 @@ describe('Stage 8 (M8.1) — Discounts, Catalog Sync v2, Custom Menu, Order/Memb
     expect(created.discount.name).toBe('Promo Latte 20%');
 
     // Verify GET /api/catalog/sync includes active discount & membership_type
-    const syncRes = await request('/api/catalog/sync?version=0');
+    const syncRes = await request('/api/catalog/sync?version=0', {
+      headers: { Authorization: `Bearer ${cashierToken}` },
+    });
     expect(syncRes.status).toBe(200);
     const syncBody = (await syncRes.json()) as any;
     expect(syncBody.version).toBe(2);
@@ -158,8 +160,8 @@ describe('Stage 8 (M8.1) — Discounts, Catalog Sync v2, Custom Menu, Order/Memb
     expect(cartDiscRes.status).toBe(201);
     const cartDisc = ((await cartDiscRes.json()) as any).discount;
 
-    // 3. Checkout: 2x Latte ((28000 - 3000) * 2 = 50000) + 1x Espresso (18000) = 68000 subtotal
-    // Stacked CART discount 10% of 68000 = 6800 -> Total = 61200
+    // 3. Checkout: 2x Latte (gross 56000, -6000 item disc = 50000) + 1x Espresso (18000) = 74000 gross / 68000 net-items
+    // Stacked CART discount 10% of 68000 = 6800 -> Total Discount = 12800 -> Total = 61200
     const txRes = await request('/api/transactions', {
       method: 'POST',
       headers: {
@@ -186,8 +188,8 @@ describe('Stage 8 (M8.1) — Discounts, Catalog Sync v2, Custom Menu, Order/Memb
     const receipt = (await txRes.json()) as any;
     expect(receipt.order_type).toBe('TAKEAWAY');
     expect(receipt.customer_membership_snapshot).toBe('KOMPENI');
-    expect(receipt.subtotal_before_discount).toBe(68000);
-    expect(receipt.discount_amount).toBe(6800);
+    expect(receipt.subtotal_before_discount).toBe(74000);
+    expect(receipt.discount_amount).toBe(12800);
     expect(receipt.discount_id).toBe(cartDisc.id);
     expect(receipt.total_amount).toBe(61200);
     expect(receipt.items[0].base_price_snapshot).toBe(28000);
@@ -208,6 +210,27 @@ describe('Stage 8 (M8.1) — Discounts, Catalog Sync v2, Custom Menu, Order/Memb
     });
     expect(delCartDiscRes.status).toBe(200);
     expect(((await delCartDiscRes.json()) as any).mode).toBe('SOFT_DEACTIVATED');
+
+    // 3b. Now with ONLY PRODUCT discount active (CART discount deactivated), still records gross & item discount
+    const prodOnlyRes = await request('/api/transactions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cashierToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idempotency_key: generateUUIDv7(),
+        order_type: 'DINE_IN',
+        payment_method: 'CASH',
+        cash_received: 50000,
+        items: [{ product_id: latteId, qty: 2 }],
+      }),
+    });
+    expect(prodOnlyRes.status).toBe(200);
+    const prodOnlyReceipt = (await prodOnlyRes.json()) as any;
+    expect(prodOnlyReceipt.subtotal_before_discount).toBe(56000);
+    expect(prodOnlyReceipt.discount_amount).toBe(6000);
+    expect(prodOnlyReceipt.total_amount).toBe(50000);
   });
 
   it('rejects QRIS without 4-digit reference with 400 QRIS_REFERENCE_REQUIRED', async () => {

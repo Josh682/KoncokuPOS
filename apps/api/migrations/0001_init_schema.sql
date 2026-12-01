@@ -2,8 +2,6 @@
 -- Koncoku POS (Cafe & Roastery Edition)
 -- Cloudflare D1 / SQLite Edge Schema
 
-PRAGMA foreign_keys = ON;
-
 -- 1. Tabel Pengguna (Kasir & Owner)
 CREATE TABLE IF NOT EXISTS users (
     id TEXT PRIMARY KEY, -- UUIDv7

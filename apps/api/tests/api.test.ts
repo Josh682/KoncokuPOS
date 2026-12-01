@@ -584,5 +584,163 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
         })
       ).resolves.not.toThrow();
     });
+
+    it('escapes HTML characters in Telegram messages and consumes response streams on 200 OK', async () => {
+      const { TelegramNotificationProvider } = await import('../src/providers/notification');
+      const provider = new TelegramNotificationProvider('bot_token', '-100123');
+
+      const sentTexts: string[] = [];
+      let cancelCount = 0;
+      const origFetch = globalThis.fetch;
+      globalThis.fetch = (async (_url: unknown, init?: RequestInit) => {
+        const body = JSON.parse(String(init?.body || '{}')) as { text?: string };
+        sentTexts.push(body.text || '');
+        return {
+          ok: true,
+          status: 200,
+          body: {
+            cancel: async () => {
+              cancelCount += 1;
+            },
+          },
+        } as unknown as Response;
+      }) as typeof fetch;
+
+      try {
+        await provider.sendOwnerAuditReceipt({
+          invoice_number: 'KCK-261201-0001',
+          created_at: 1000,
+          status: 'COMPLETED',
+          payment_method: 'CASH',
+          customer_name_snapshot: 'PT <Maju> & Jaya',
+          total_amount: 18000,
+          totalCostAmount: 5000,
+          grossProfit: 13000,
+          items: [
+            {
+              product_id: 'p1',
+              product_name_snapshot: 'Kopi <Special> & Cream',
+              category_snapshot: 'COFFEE',
+              qty: 1,
+              sell_price_snapshot: 18000,
+              subtotal: 18000,
+            },
+          ],
+        });
+
+        await provider.sendVoidApprovalRequest({
+          invoiceNumber: 'KCK-261201-0001',
+          cashierName: 'Kasir <One>',
+          paymentMethod: 'CASH',
+          totalAmount: 18000,
+          itemsSummary: [{ name: 'Kopi <Special>', qty: 1, subtotal: 18000 }],
+          reason: 'Salah <harga> & qty',
+          plainOtpCode: '654321',
+          oneClickApproveUrl: 'https://example.com/void-approve?a=1&b=2',
+        });
+
+        expect(sentTexts[0]).toContain('PT &lt;Maju&gt; &amp; Jaya');
+        expect(sentTexts[0]).toContain('Kopi &lt;Special&gt; &amp; Cream');
+        expect(sentTexts[1]).toContain('Kasir &lt;One&gt;');
+        expect(sentTexts[1]).toContain('Salah &lt;harga&gt; &amp; qty');
+        expect(sentTexts[1]).toContain('https://example.com/void-approve?a=1&amp;b=2');
+        expect(cancelCount).toBe(2);
+      } finally {
+        globalThis.fetch = origFetch;
+      }
+    });
+  });
+
+  describe('11. Priority 1 Atomicity, Zero-Total TEMPO DP Guard, & Portable Runtime', () => {
+    it('rejects TEMPO DP > 0 when 100% discount brings total_amount to 0 without writing customer or counter rows', async () => {
+      const now = Date.now();
+      const freeDiscountId = generateUUIDv7();
+      const coffee = testDb.sqlite
+        .prepare("SELECT id FROM products WHERE inventory_type = 'AVAILABILITY_ONLY' LIMIT 1")
+        .get() as { id: string };
+
+      testDb.sqlite
+        .prepare(
+          `INSERT INTO discounts (id, name, scope, product_id, discount_type, discount_value, start_at, end_at, is_active, created_at, updated_at)
+           VALUES (?, 'Promo Gratis 100%', 'CART', NULL, 'PERCENTAGE', 100, ?, ?, 1, ?, ?)`
+        )
+        .run(freeDiscountId, now - 60_000, now + 3600_000, now, now);
+
+      const res = await request('/api/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotency_key: generateUUIDv7(),
+          payment_method: 'CASH',
+          is_tempo: true,
+          due_date: '2026-12-31',
+          down_payment_amount: 5000,
+          discount_id: freeDiscountId,
+          customer: { name: 'Gratis Probe', phone: '081200001111', membership_type: 'KOMPENI' },
+          items: [{ product_id: coffee.id, qty: 1 }],
+        }),
+      });
+
+      expect(res.status).toBe(400);
+      const errJson = (await res.json()) as any;
+      expect(errJson.error.code).toBe('VALIDATION_ERROR');
+      expect(testDb.sqlite.prepare('SELECT * FROM customers WHERE phone = ?').get('6281200001111')).toBeUndefined();
+      expect(testDb.sqlite.prepare('SELECT * FROM invoice_counters').all()).toHaveLength(0);
+    });
+
+    it('rolls back customers and invoice_counters completely when db.batch aborts mid-flight', async () => {
+      const tracked = testDb.sqlite
+        .prepare("SELECT id FROM products WHERE inventory_type = 'TRACKED_STOCK' LIMIT 1")
+        .get() as { id: string };
+
+      testDb.sqlite.exec(`
+        CREATE TRIGGER trg_test_abort_tx_batch
+        BEFORE INSERT ON transactions
+        BEGIN
+          SELECT RAISE(ABORT, 'INSUFFICIENT_STOCK: simulated concurrent depletion');
+        END;
+      `);
+
+      const res = await request('/api/transactions', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          idempotency_key: generateUUIDv7(),
+          payment_method: 'CASH',
+          cash_received: 200000,
+          customer: { name: 'Race Customer', phone: '081299990000', membership_type: 'KONCO' },
+          items: [{ product_id: tracked.id, qty: 1 }],
+        }),
+      });
+
+      expect(res.status).toBe(409);
+      expect(testDb.sqlite.prepare('SELECT * FROM customers WHERE phone = ?').get('6281299990000')).toBeUndefined();
+      expect(testDb.sqlite.prepare('SELECT * FROM invoice_counters').all()).toHaveLength(0);
+    });
+
+    it('executes POST /api/transactions cleanly even when ExecutionContext is absent (portable runtime)', async () => {
+      const coffee = testDb.sqlite
+        .prepare("SELECT id, sell_price FROM products WHERE inventory_type = 'AVAILABILITY_ONLY' LIMIT 1")
+        .get() as { id: string; sell_price: number };
+
+      const res = await app.fetch(
+        new Request('http://localhost/api/transactions', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            idempotency_key: generateUUIDv7(),
+            payment_method: 'CASH',
+            cash_received: coffee.sell_price,
+            customer: { name: 'Portable Node', membership_type: 'KONCO' },
+            items: [{ product_id: coffee.id, qty: 1 }],
+          }),
+        }),
+        env
+      );
+
+      expect(res.status).toBe(200);
+      const receipt = (await res.json()) as any;
+      expect(receipt.invoice_number).toMatch(/^KCK-\d{6}-\d{4}$/);
+    });
   });
 });

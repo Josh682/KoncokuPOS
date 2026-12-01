@@ -10,12 +10,31 @@ NODE_ENV = "development"
 [[d1_databases]]
 binding = "DB"
 database_name = "koncoku-pos-db"
-database_id = "local-d1-koncoku-pos"
+database_id = "c249be66-e0df-43c8-a2b0-652e8afe276c"
 migrations_dir = "migrations"
 
 [[r2_buckets]]
 binding = "BUCKET"
 bucket_name = "koncoku-pos-assets"
+
+# Production environment overrides (`wrangler deploy --env production`)
+[env.production.vars]
+NOTIFICATION_PROVIDER = "telegram"
+NODE_ENV = "production"
+# Set via wrangler.toml or Cloudflare Dashboard before deploy:
+# PUBLIC_APP_URL = "https://pos.koncoku.com"
+# ALLOWED_ORIGINS = "https://pos.koncoku.com"
+
+[[env.production.d1_databases]]
+binding = "DB"
+database_name = "koncoku-pos-db"
+database_id = "c249be66-e0df-43c8-a2b0-652e8afe276c"
+migrations_dir = "migrations"
+
+# R2 disabled until enabled in Cloudflare Dashboard (images fall back to D1 product_images table)
+# [[env.production.r2_buckets]]
+# binding = "BUCKET"
+# bucket_name = "koncoku-pos-assets"
 
 # Set production secrets via `wrangler secret put` (or `.dev.vars` locally):
 # SYSTEM_SECRET

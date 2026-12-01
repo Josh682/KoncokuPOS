@@ -527,4 +527,150 @@ describe('Stage 4 Backend Void Lifecycle & Anti-Prefetch Security Integration Te
       expect(first).toHaveProperty('cashier_name');
     });
   });
+
+  describe('7. Production Hardening (Auth Wall, Concurrent Void Lock, & OTP Brute-Force Guard)', () => {
+    it('prevents double stock restoration on concurrent OTP + One-Click approval and locks OTP after 5 wrong tries', async () => {
+      const initialStock = (
+        testDb.sqlite.prepare('SELECT stock_qty FROM products WHERE id = ?').get(acehBeansId) as any
+      ).stock_qty;
+
+      const { transactionId } = await createCompletedTransaction(2);
+      const reqRes = await request('/api/void/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transaction_id: transactionId, reason: 'Uji race condition void' }),
+      });
+      expect(reqRes.status).toBe(201);
+      const { voidRequestId } = (await reqRes.json()) as any;
+      const sent = mockNotification.sentVoidApprovals[0]!;
+      expect(sent.oneClickApproveUrl).toContain('/void-approve?token=');
+
+      // 5 wrong OTP attempts lock the void request with 429 TOO_MANY_ATTEMPTS
+      for (let i = 1; i <= 4; i++) {
+        const wrongRes = await request('/api/void/verify-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ void_request_id: voidRequestId, otp_code: '000000' }),
+        });
+        expect(wrongRes.status).toBe(400);
+      }
+      const fifthWrongRes = await request('/api/void/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ void_request_id: voidRequestId, otp_code: '000000' }),
+      });
+      expect(fifthWrongRes.status).toBe(429);
+
+      // Re-request cleanly and race OTP vs One-Click approve concurrently
+      const reqRes2 = await request('/api/void/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transaction_id: transactionId, reason: 'Permohonan baru' }),
+      });
+      expect(reqRes2.status).toBe(201);
+      const sent2 = mockNotification.sentVoidApprovals[1]!;
+      const token2 = new URL(sent2.oneClickApproveUrl).searchParams.get('token')!;
+      const { voidRequestId: vr2 } = (await reqRes2.json()) as any;
+
+      const [r1, r2] = await Promise.all([
+        request('/api/void/verify-otp', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ void_request_id: vr2, otp_code: sent2.plainOtpCode }),
+        }),
+        request('/api/void/approve-one-click', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ token: token2 }),
+        }),
+      ]);
+
+      const statuses = [r1.status, r2.status].sort();
+      expect(statuses).toEqual([200, 409]);
+
+      // Stock MUST equal exact initialStock (restored strictly once, never doubled)
+      const finalStock = (
+        testDb.sqlite.prepare('SELECT stock_qty FROM products WHERE id = ?').get(acehBeansId) as any
+      ).stock_qty;
+      expect(finalStock).toBe(initialStock);
+
+      // Auth wall enforces 401 in production even if ALLOW_ANONYMOUS_CHECKOUT_FOR_TEST were set
+      const prodRes = await app.fetch(
+        new Request('http://localhost/api/transactions'),
+        { ...env, NODE_ENV: 'production' },
+        executionCtx
+      );
+      expect(prodRes.status).toBe(401);
+    });
+
+    it('keeps GET /api/void/approve-info strictly read-only on expired token, guards active newer request on old expiry, and handles absent ExecutionContext', async () => {
+      const { transactionId } = await createCompletedTransaction(2);
+
+      // 1. Request void WITHOUT ExecutionContext (portable runtime check)
+      const reqRes1 = await app.fetch(
+        new Request('http://localhost/api/void/request', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ transaction_id: transactionId, reason: 'Request 1' }),
+        }),
+        env
+      );
+      expect(reqRes1.status).toBe(201);
+      const { voidRequestId: vr1Id } = (await reqRes1.json()) as any;
+      const sent1 = mockNotification.sentVoidApprovals[0]!;
+      const token1 = new URL(sent1.oneClickApproveUrl).searchParams.get('token')!;
+
+      // Expire vr1 in DB and verify GET /approve-info does NOT mutate DB rows
+      testDb.sqlite
+        .prepare('UPDATE void_requests SET expires_at = ? WHERE id = ?')
+        .run(Date.now() - 5000, vr1Id);
+
+      const infoRes = await request(`/api/void/approve-info?token=${token1}`);
+      expect(infoRes.status).toBe(200);
+      const infoBody = (await infoRes.json()) as any;
+      expect(infoBody.is_expired).toBe(true);
+      expect(infoBody.status).toBe('EXPIRED');
+
+      const vr1Row = testDb.sqlite
+        .prepare('SELECT status FROM void_requests WHERE id = ?')
+        .get(vr1Id) as { status: string };
+      const txRowAfterGet = testDb.sqlite
+        .prepare('SELECT status FROM transactions WHERE id = ?')
+        .get(transactionId) as { status: string };
+      expect(vr1Row.status).toBe('PENDING');
+      expect(txRowAfterGet.status).toBe('VOID_PENDING');
+
+      // 2. Create newer active request vr2 directly while leaving vr1 PENDING (simulating race), then expire vr1 via /status
+      // Ensure vr2 keeps transactions.status = VOID_PENDING instead of resetting to COMPLETED
+      const reqRes2 = await request('/api/void/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ transaction_id: transactionId, reason: 'Request 2' }),
+      });
+      expect(reqRes2.status).toBe(201);
+      const { voidRequestId: vr2Id } = (await reqRes2.json()) as any;
+
+      // Reset vr1 back to PENDING+expired temporarily to test expiry handler NOT clobbering active vr2
+      testDb.sqlite
+        .prepare("UPDATE void_requests SET status = 'PENDING', resolved_at = NULL WHERE id = ?")
+        .run(vr1Id);
+      const pollOld = await request(`/api/void/status/${vr1Id}`);
+      expect(pollOld.status).toBe(200);
+      expect(((await pollOld.json()) as any).status).toBe('EXPIRED');
+
+      const txStatusWithVr2Active = (
+        testDb.sqlite.prepare('SELECT status FROM transactions WHERE id = ?').get(transactionId) as any
+      ).status;
+      expect(txStatusWithVr2Active).toBe('VOID_PENDING');
+
+      // Clean up vr2 cleanly
+      const sent2 = mockNotification.sentVoidApprovals[1]!;
+      const verify2 = await request('/api/void/verify-otp', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ void_request_id: vr2Id, otp_code: sent2.plainOtpCode }),
+      });
+      expect(verify2.status).toBe(200);
+    });
+  });
 });

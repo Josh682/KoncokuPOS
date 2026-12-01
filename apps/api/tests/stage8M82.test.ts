@@ -141,6 +141,48 @@ describe('Stage 8 (M8.2) — Expenses, Bulk Import Menu, CRM 2-Membership, Raw E
     expect(summary.gross_profit).toBe(40000);
     expect(summary.total_expenses).toBe(65000);
     expect(summary.net_margin).toBe(-25000); // 40.000 - 65.000
+
+    // Void today's expense (25.000) -> excluded from /api/expenses and /reports/summary
+    const createdOwner = (await resOwner.json()) as any;
+    const voidRes = await request(`/api/expenses/${createdOwner.expense.id}/void`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${cashierToken}` },
+    });
+    expect(voidRes.status).toBe(200);
+    const voidBody = (await voidRes.json()) as any;
+    expect(voidBody.expense.status).toBe('VOIDED');
+
+    const listAfterVoidRes = await request('/api/expenses', {
+      headers: { Authorization: `Bearer ${cashierToken}` },
+    });
+    const listAfterVoidBody = (await listAfterVoidRes.json()) as any;
+    expect(listAfterVoidBody.expenses).toHaveLength(1);
+    expect(listAfterVoidBody.total_amount).toBe(40000);
+
+    const summaryAfterVoidRes = await request('/api/admin/reports/summary', {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    const summaryAfterVoid = (await summaryAfterVoidRes.json()) as any;
+    expect(summaryAfterVoid.total_expenses).toBe(40000);
+    expect(summaryAfterVoid.net_margin).toBe(0); // 40.000 - 40.000
+
+    // Previous-day expense cannot be voided (403 FORBIDDEN)
+    const yesterdayId = generateUUIDv7();
+    const twoDaysAgoMs = Date.now() - 2 * 24 * 60 * 60 * 1000;
+    await env.DB.prepare(
+      `INSERT INTO expenses (
+         id, idempotency_key, description, category, amount,
+         payment_method, created_by, created_by_name_snapshot, created_at
+       ) VALUES (?, ?, ?, 'OPERATIONAL', 15000, 'CASH', '01931000-0000-7000-8000-000000000002', 'Kasir Utama', ?)`
+    )
+      .bind(yesterdayId, generateUUIDv7(), 'Belanja Kemarin', twoDaysAgoMs)
+      .run();
+
+    const voidOldRes = await request(`/api/expenses/${yesterdayId}/void`, {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    expect(voidOldRes.status).toBe(403);
   });
 
   it('bulk-imports menu items atomically (upsert by SKU, bumps catalog_version, rejects bad Excel rows)', async () => {
@@ -443,7 +485,12 @@ describe('Stage 8 (M8.2) — Expenses, Bulk Import Menu, CRM 2-Membership, Raw E
     });
     expect(weeklyRes.status).toBe(200);
     const weekly = (await weeklyRes.json()) as any;
-    expect(weekly.filters).toEqual({ period: 'WEEKLY', category: 'ALL', product_id: 'ALL' });
+    expect(weekly.filters).toEqual({
+      period: 'WEEKLY',
+      category: 'ALL',
+      product_id: 'ALL',
+      payment_method: 'ALL',
+    });
     expect(weekly.axes).toEqual({ x_unit: 'DAY', y_unit: 'IDR' });
     expect(weekly.line_chart).toHaveLength(7);
     expect(weekly.totals.omzet).toBe(28000);
@@ -494,5 +541,29 @@ describe('Stage 8 (M8.2) — Expenses, Bulk Import Menu, CRM 2-Membership, Raw E
     expect(filtered.totals.omzet).toBe(95000);
     expect(filtered.totals.expenses).toBe(55000);
     expect(filtered.totals.net_margin).toBe(40000);
+
+    // 5. Explicit from/to range & payment_method cross-filter syncs summary & analytics
+    const rangeFrom = fixedNow - 20 * dayMs;
+    const rangeTo = fixedNow;
+    const qrisAnalyticsRes = await request(
+      `/api/admin/reports/analytics?period=WEEKLY&from=${rangeFrom}&to=${rangeTo}&payment_method=QRIS`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    expect(qrisAnalyticsRes.status).toBe(200);
+    const qrisAnalytics = (await qrisAnalyticsRes.json()) as any;
+    expect(qrisAnalytics.totals.omzet).toBe(95000);
+    expect(qrisAnalytics.pie_chart).toHaveLength(1);
+    expect(qrisAnalytics.pie_chart[0].sku).toBe('BNS-GAYO-200G');
+
+    // 6. /reports/summary includes previous_period comparison when from/to is provided
+    const prevSummaryRes = await request(
+      `/api/admin/reports/summary?from=${fixedNow - 6 * dayMs}&to=${fixedNow}`,
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    expect(prevSummaryRes.status).toBe(200);
+    const prevSummary = (await prevSummaryRes.json()) as any;
+    expect(prevSummary.total_omzet).toBe(28000);
+    expect(prevSummary.previous_period).toBeDefined();
+    expect(prevSummary.previous_period.total_omzet).toBe(0);
   });
 });

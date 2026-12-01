@@ -12,10 +12,46 @@ import {
   type TransactionEntity,
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
+import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
+import { runInBackground } from '../utils/background';
 import { getNotificationProvider } from '../providers/notification';
 
 export const voidRouter = new Hono<AppContext>();
+const MAX_OTP_ATTEMPTS = 5;
+
+function buildResolveVoidStatusStatements(
+  db: D1Database,
+  voidRequestId: string,
+  transactionId: string,
+  nextStatus: 'EXPIRED' | 'REJECTED',
+  now: number
+): D1PreparedStatement[] {
+  return [
+    db
+      .prepare(
+        `UPDATE void_requests
+         SET status = ?, resolved_at = ?
+         WHERE id = ? AND status = 'PENDING'`
+      )
+      .bind(nextStatus, now, voidRequestId),
+    db
+      .prepare(
+        `UPDATE transactions
+         SET status = 'COMPLETED'
+         WHERE id = ?
+           AND status = 'VOID_PENDING'
+           AND NOT EXISTS (
+             SELECT 1 FROM void_requests
+             WHERE transaction_id = ?
+               AND id != ?
+               AND status = 'PENDING'
+               AND expires_at >= ?
+           )`
+      )
+      .bind(transactionId, transactionId, voidRequestId, now),
+  ];
+}
 
 interface VoidRequestWithTx extends VoidRequestEntity {
   invoice_number: string;
@@ -83,29 +119,7 @@ async function executeAtomicVoid(params: {
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const statements: any[] = [];
 
-  // 2. Mark void_requests as APPROVED (locking status = 'PENDING')
-  statements.push(
-    db
-      .prepare(
-        `UPDATE void_requests
-         SET status = 'APPROVED', resolved_at = ?
-         WHERE id = ? AND status = 'PENDING'`
-      )
-      .bind(now, voidRequestId)
-  );
-
-  // 3. Mark transactions as VOIDED (locking status = 'VOID_PENDING')
-  statements.push(
-    db
-      .prepare(
-        `UPDATE transactions
-         SET status = 'VOIDED', voided_at = ?, void_reason = ?, void_approved_by = ?
-         WHERE id = ? AND status = 'VOID_PENDING'`
-      )
-      .bind(now, reason, approvedBy, transactionId)
-  );
-
-  // 4. Reversal for TRACKED_STOCK items
+  // 2. Reversal for TRACKED_STOCK items (conditional inside single atomic batch)
   let hasTrackedStock = false;
   const trackedStockMap = new Map<string, { qty: number; currentStock: number }>();
 
@@ -122,9 +136,7 @@ async function executeAtomicVoid(params: {
   }
 
   for (const [productId, info] of trackedStockMap.entries()) {
-    const stockAfter = info.currentStock + info.qty;
-
-    // Restore stock in products table
+    // Restore stock in products table ONLY while request & transaction are still pending
     statements.push(
       db
         .prepare(
@@ -132,34 +144,43 @@ async function executeAtomicVoid(params: {
            SET stock_qty = stock_qty + ?,
                version = version + 1,
                updated_at = ?
-           WHERE id = ?`
+           WHERE id = ?
+             AND EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')
+             AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOID_PENDING')`
         )
-        .bind(info.qty, now, productId)
+        .bind(info.qty, now, productId, voidRequestId, transactionId)
     );
 
-    // Append-only reversal entry in inventory_logs (change_type = 'VOID_RETURN', qty_delta = +qty)
+    // Append-only reversal entry in inventory_logs using live post-update stock_qty
     statements.push(
       db
         .prepare(
           `INSERT INTO inventory_logs (
              id, product_id, transaction_id, change_type, qty_delta,
              stock_after, notes, created_by, created_at
-           ) VALUES (?, ?, ?, 'VOID_RETURN', ?, ?, ?, ?, ?)`
+           )
+           SELECT ?, ?, ?, 'VOID_RETURN', ?, stock_qty, ?, ?, ?
+           FROM products
+           WHERE id = ?
+             AND EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')
+             AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOID_PENDING')`
         )
         .bind(
           generateUUIDv7(),
           productId,
           transactionId,
           info.qty,
-          stockAfter,
           `Pembatalan transaksi (${invoiceNumber})`,
           cashierId,
-          now
+          now,
+          productId,
+          voidRequestId,
+          transactionId
         )
     );
   }
 
-  // 5. Bump global catalog_version if tracked stock was modified
+  // 3. Bump global catalog_version if tracked stock was modified
   if (hasTrackedStock) {
     statements.push(
       db
@@ -167,30 +188,59 @@ async function executeAtomicVoid(params: {
           `UPDATE system_meta
            SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
                updated_at = ?
-           WHERE meta_key = 'catalog_version'`
+           WHERE meta_key = 'catalog_version'
+             AND EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')
+             AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOID_PENDING')`
         )
-        .bind(now)
+        .bind(now, voidRequestId, transactionId)
     );
   }
 
-  // 6. Reduce customer total_spent if transaction was associated with CRM customer
+  // 4. Reduce customer total_spent & visit_count if transaction was associated with CRM customer
   if (customerId) {
     statements.push(
       db
         .prepare(
           `UPDATE customers
-           SET total_spent = MAX(0, total_spent - ?)
-           WHERE id = ?`
+           SET total_spent = MAX(0, total_spent - ?),
+               visit_count = MAX(1, visit_count - 1)
+           WHERE id = ?
+             AND EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')
+             AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOID_PENDING')`
         )
-        .bind(totalAmount, customerId)
+        .bind(totalAmount, customerId, voidRequestId, transactionId)
     );
   }
 
-  // Execute all updates atomically
-  const batchResult = await db.batch(statements);
+  // 5. Mark transaction as VOIDED
+  statements.push(
+    db
+      .prepare(
+        `UPDATE transactions
+         SET status = 'VOIDED', voided_at = ?, void_reason = ?, void_approved_by = ?
+         WHERE id = ?
+           AND status = 'VOID_PENDING'
+           AND EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')`
+      )
+      .bind(now, reason, approvedBy, transactionId, voidRequestId)
+  );
 
-  // Check race condition (if first statement affected 0 rows, it was already resolved concurrently)
-  if (batchResult[0]?.meta?.changes === 0) {
+  // 6. Claim atomic APPROVED lock LAST inside the SAME D1 batch so rollbacks keep status PENDING
+  const lockIndex = statements.length;
+  statements.push(
+    db
+      .prepare(
+        `UPDATE void_requests
+         SET status = 'APPROVED', resolved_at = ?
+         WHERE id = ?
+           AND status = 'PENDING'
+           AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOIDED')`
+      )
+      .bind(now, voidRequestId, transactionId)
+  );
+
+  const batchResults = await db.batch(statements);
+  if ((batchResults[lockIndex]?.meta?.changes ?? 0) === 0) {
     throw new Error('ALREADY_VOIDED_OR_RESOLVED');
   }
 }
@@ -202,7 +252,7 @@ async function executeAtomicVoid(params: {
  * HANYA menyimpan hash SHA-256 di void_requests.
  * DILARANG mengembalikan otp_code atau token mentah di HTTP response body!
  */
-voidRouter.post('/request', async (c) => {
+voidRouter.post('/request', requireAuth(), requireRole(['CASHIER', 'OWNER']), async (c) => {
   let body: unknown;
   try {
     body = await c.req.json();
@@ -255,9 +305,27 @@ voidRouter.post('/request', async (c) => {
     );
   }
 
+  if (tx.payment_method === 'TEMPO') {
+    const paidRow = await c.env.DB
+      .prepare(
+        'SELECT COALESCE(SUM(amount), 0) AS paid_amount FROM receivable_payments WHERE transaction_id = ?'
+      )
+      .bind(transaction_id)
+      .first<{ paid_amount: number }>();
+    if ((paidRow?.paid_amount ?? 0) > 0) {
+      return errorResponse(
+        c,
+        409,
+        'RECEIVABLE_HAS_PAYMENTS',
+        `Nota tempo (${tx.invoice_number}) yang sudah memiliki catatan pembayaran tidak dapat dibatalkan`
+      );
+    }
+  }
+
   const now = Date.now();
 
-  // If already VOID_PENDING, check if the previous request has expired
+  // If already VOID_PENDING, check if a non-expired PENDING request is still active
+  let hasStalePendingToExpire = false;
   if (tx.status === 'VOID_PENDING') {
     const existingReq = await c.env.DB
       .prepare(
@@ -276,17 +344,8 @@ voidRouter.post('/request', async (c) => {
           'VOID_ALREADY_PENDING',
           `Permohonan pembatalan untuk struk ${tx.invoice_number} sedang menunggu persetujuan Owner`
         );
-      } else {
-        // Expired: mark old request as EXPIRED and permit creating new request
-        await c.env.DB
-          .prepare(
-            `UPDATE void_requests
-             SET status = 'EXPIRED', resolved_at = ?
-             WHERE id = ? AND status = 'PENDING'`
-          )
-          .bind(now, existingReq.id)
-          .run();
       }
+      hasStalePendingToExpire = true;
     }
   } else if (tx.status !== 'COMPLETED') {
     return errorResponse(
@@ -306,8 +365,19 @@ voidRouter.post('/request', async (c) => {
   const otpHash = await hashOtp(otpCode);
   const tokenHash = await hashToken(approvalToken);
 
-  // Save only hashes to database and mark transaction VOID_PENDING
-  await c.env.DB.batch([
+  // Save only hashes to database and mark transaction VOID_PENDING (plus expire stale requests atomically)
+  const requestStatements = [
+    ...(hasStalePendingToExpire
+      ? [
+          c.env.DB
+            .prepare(
+              `UPDATE void_requests
+               SET status = 'EXPIRED', resolved_at = ?
+               WHERE transaction_id = ? AND status = 'PENDING' AND expires_at < ?`
+            )
+            .bind(now, transaction_id, now),
+        ]
+      : []),
     c.env.DB
       .prepare(
         `INSERT INTO void_requests (
@@ -328,7 +398,9 @@ voidRouter.post('/request', async (c) => {
     c.env.DB
       .prepare(`UPDATE transactions SET status = 'VOID_PENDING' WHERE id = ?`)
       .bind(transaction_id),
-  ]);
+  ];
+
+  await c.env.DB.batch(requestStatements);
 
   // Fetch items for notification summary
   const items = await c.env.DB
@@ -344,7 +416,13 @@ voidRouter.post('/request', async (c) => {
   const notificationProvider =
     c.get('notificationProvider') || getNotificationProvider(c.env);
 
-  const oneClickApproveUrl = `https://pos.koncoku.com/void-approve?token=${approvalToken}`;
+  const reqOrigin = c.req.header('Origin') || new URL(c.req.url).origin;
+  const publicBase =
+    c.env.PUBLIC_APP_URL?.replace(/\/$/, '') ||
+    (reqOrigin && !reqOrigin.includes('http://localhost')
+      ? reqOrigin.replace(/\/$/, '')
+      : 'https://pos.koncoku.com');
+  const oneClickApproveUrl = `${publicBase}/void-approve?token=${approvalToken}`;
 
   const notifTask = notificationProvider
     .sendVoidApprovalRequest({
@@ -356,14 +434,9 @@ voidRouter.post('/request', async (c) => {
       reason,
       plainOtpCode: otpCode, // Only sent to Owner channel
       oneClickApproveUrl,
-    })
-    .catch((err) => {
-      console.error('Failed to dispatch void notification to Owner:', err);
     });
 
-  if (c.executionCtx?.waitUntil) {
-    c.executionCtx.waitUntil(notifTask);
-  }
+  runInBackground(c, notifTask);
 
   // STRICT INVARIANT: Response contains ONLY voidRequestId & expiresAt.
   // NEVER leak otp_code or approval_token to cashier API response!
@@ -382,7 +455,7 @@ voidRouter.post('/request', async (c) => {
  * Jika waktu sekarang > expires_at dan status masih 'PENDING':
  * Tandai void_requests sebagai 'EXPIRED' dan kembalikan status transactions ke 'COMPLETED'.
  */
-voidRouter.get('/status/:requestId', async (c) => {
+voidRouter.get('/status/:requestId', requireAuth(), requireRole(['CASHIER', 'OWNER']), async (c) => {
   const requestId = c.req.param('requestId');
 
   const voidReq = await c.env.DB
@@ -408,22 +481,9 @@ voidRouter.get('/status/:requestId', async (c) => {
 
   // Check expiration if still PENDING
   if (voidReq.status === 'PENDING' && now > voidReq.expires_at) {
-    await c.env.DB.batch([
-      c.env.DB
-        .prepare(
-          `UPDATE void_requests
-           SET status = 'EXPIRED', resolved_at = ?
-           WHERE id = ? AND status = 'PENDING'`
-        )
-        .bind(now, requestId),
-      c.env.DB
-        .prepare(
-          `UPDATE transactions
-           SET status = 'COMPLETED'
-           WHERE id = ? AND status = 'VOID_PENDING'`
-        )
-        .bind(voidReq.transaction_id),
-    ]);
+    await c.env.DB.batch(
+      buildResolveVoidStatusStatements(c.env.DB, voidReq.id, voidReq.transaction_id, 'EXPIRED', now)
+    );
 
     return c.json({
       status: 'EXPIRED',
@@ -477,29 +537,10 @@ voidRouter.get('/approve-info', async (c) => {
   }
 
   const now = Date.now();
-  let currentStatus = voidReq.status;
-  const isExpired = now > voidReq.expires_at || currentStatus === 'EXPIRED';
-
-  // Auto-expire if time passed
-  if (currentStatus === 'PENDING' && isExpired) {
-    await c.env.DB.batch([
-      c.env.DB
-        .prepare(
-          `UPDATE void_requests
-           SET status = 'EXPIRED', resolved_at = ?
-           WHERE id = ? AND status = 'PENDING'`
-        )
-        .bind(now, voidReq.id),
-      c.env.DB
-        .prepare(
-          `UPDATE transactions
-           SET status = 'COMPLETED'
-           WHERE id = ? AND status = 'VOID_PENDING'`
-        )
-        .bind(voidReq.tx_id),
-    ]);
-    currentStatus = 'EXPIRED';
-  }
+  const isExpired = now > voidReq.expires_at || voidReq.status === 'EXPIRED';
+  // Strictly read-only preview (Anti-Prefetch): NEVER mutate database in GET /approve-info
+  const currentStatus =
+    voidReq.status === 'PENDING' && isExpired ? 'EXPIRED' : voidReq.status;
 
   const items = await c.env.DB
     .prepare(
@@ -581,22 +622,9 @@ voidRouter.post('/approve-one-click', async (c) => {
   const now = Date.now();
   if (voidReq.status === 'EXPIRED' || now > voidReq.expires_at) {
     if (voidReq.status === 'PENDING') {
-      await c.env.DB.batch([
-        c.env.DB
-          .prepare(
-            `UPDATE void_requests
-             SET status = 'EXPIRED', resolved_at = ?
-             WHERE id = ? AND status = 'PENDING'`
-          )
-          .bind(now, voidReq.id),
-        c.env.DB
-          .prepare(
-            `UPDATE transactions
-             SET status = 'COMPLETED'
-             WHERE id = ? AND status = 'VOID_PENDING'`
-          )
-          .bind(voidReq.transaction_id),
-      ]);
+      await c.env.DB.batch(
+        buildResolveVoidStatusStatements(c.env.DB, voidReq.id, voidReq.transaction_id, 'EXPIRED', now)
+      );
     }
     return errorResponse(
       c,
@@ -653,7 +681,7 @@ voidRouter.post('/approve-one-click', async (c) => {
  * Mencocokkan SHA-256 hash dengan otp_hash di void_requests.
  * Mencatat void_approved_by = 'OTP_ENTRY'
  */
-voidRouter.post('/verify-otp', async (c) => {
+voidRouter.post('/verify-otp', requireAuth(), requireRole(['CASHIER', 'OWNER']), async (c) => {
   let body: unknown;
   try {
     body = await c.req.json();
@@ -705,22 +733,9 @@ voidRouter.post('/verify-otp', async (c) => {
   const now = Date.now();
   if (voidReq.status === 'EXPIRED' || now > voidReq.expires_at) {
     if (voidReq.status === 'PENDING') {
-      await c.env.DB.batch([
-        c.env.DB
-          .prepare(
-            `UPDATE void_requests
-             SET status = 'EXPIRED', resolved_at = ?
-             WHERE id = ? AND status = 'PENDING'`
-          )
-          .bind(now, voidReq.id),
-        c.env.DB
-          .prepare(
-            `UPDATE transactions
-             SET status = 'COMPLETED'
-             WHERE id = ? AND status = 'VOID_PENDING'`
-          )
-          .bind(voidReq.transaction_id),
-      ]);
+      await c.env.DB.batch(
+        buildResolveVoidStatusStatements(c.env.DB, voidReq.id, voidReq.transaction_id, 'EXPIRED', now)
+      );
     }
     return errorResponse(
       c,
@@ -739,14 +754,37 @@ voidRouter.post('/verify-otp', async (c) => {
     );
   }
 
-  // Verify OTP SHA-256 hash
+  // Verify OTP SHA-256 hash with brute-force lock protection (max 5 failed attempts)
   const inputHash = await hashOtp(otp_code);
   if (inputHash !== voidReq.otp_hash) {
+    const attemptRow = await c.env.DB
+      .prepare(
+        `UPDATE void_requests
+         SET otp_attempts = otp_attempts + 1
+         WHERE id = ? AND status = 'PENDING'
+         RETURNING otp_attempts`
+      )
+      .bind(voidReq.id)
+      .first<{ otp_attempts: number }>();
+
+    const attempts = attemptRow?.otp_attempts ?? 1;
+    if (attempts >= MAX_OTP_ATTEMPTS) {
+      await c.env.DB.batch(
+        buildResolveVoidStatusStatements(c.env.DB, voidReq.id, voidReq.transaction_id, 'REJECTED', now)
+      );
+      return errorResponse(
+        c,
+        429,
+        'TOO_MANY_ATTEMPTS',
+        'Terlalu banyak percobaan OTP salah. Permohonan void dibatalkan otomatis.'
+      );
+    }
+
     return errorResponse(
       c,
       400,
       'VALIDATION_ERROR',
-      'Kode OTP yang dimasukkan tidak sesuai'
+      `Kode OTP yang dimasukkan tidak sesuai (sisa percobaan: ${MAX_OTP_ATTEMPTS - attempts})`
     );
   }
 

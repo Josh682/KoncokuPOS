@@ -2,21 +2,30 @@ import { Hono } from 'hono';
 import {
   CreateTransactionSchema,
   generateUUIDv7,
+  getTodayWibDateString,
   isCustomCartItem,
   resolveBestProductDiscount,
   resolveBestCartDiscount,
   type LocalDiscount,
   type ProductEntity,
-  type TransactionEntity,
   type PublicReceiptData,
   type PublicReceiptItemData,
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
+import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
-import { generateUniqueInvoiceNumber } from '../utils/invoice';
+import { runInBackground } from '../utils/background';
+import {
+  buildInvoiceCounterBatchStatement,
+  getWibDateString,
+  INVOICE_NUMBER_FROM_COUNTER_SQL,
+} from '../utils/invoice';
+import { hydratePublicReceipt, type TransactionWithCashierRow } from '../utils/receipt';
 import { getNotificationProvider } from '../providers/notification';
 
 export const transactionsRouter = new Hono<AppContext>();
+
+transactionsRouter.use('*', requireAuth(), requireRole(['CASHIER', 'OWNER']));
 
 transactionsRouter.post('/', async (c) => {
   let body: unknown;
@@ -61,40 +70,10 @@ transactionsRouter.post('/', async (c) => {
        WHERE t.idempotency_key = ?`
     )
     .bind(payload.idempotency_key)
-    .first<TransactionEntity & { cashier_name?: string }>();
+    .first<TransactionWithCashierRow>();
 
   if (existingTx) {
-    const existingItems = await c.env.DB
-      .prepare(
-        `SELECT product_id, sku_snapshot, is_custom_item, product_name_snapshot,
-                category_snapshot, qty, base_price_snapshot, discount_amount_snapshot,
-                sell_price_snapshot, subtotal
-         FROM transaction_items
-         WHERE transaction_id = ?`
-      )
-      .bind(existingTx.id)
-      .all<PublicReceiptItemData>();
-
-    const receipt: PublicReceiptData = {
-      invoice_number: existingTx.invoice_number,
-      created_at: existingTx.created_at,
-      status: existingTx.status,
-      order_type: existingTx.order_type || 'DINE_IN',
-      payment_method: existingTx.payment_method,
-      payment_reference: existingTx.payment_reference,
-      subtotal_before_discount: existingTx.subtotal_before_discount ?? existingTx.total_amount,
-      discount_amount: existingTx.discount_amount ?? 0,
-      discount_id: existingTx.discount_id ?? null,
-      total_amount: existingTx.total_amount,
-      cash_received: existingTx.cash_received,
-      change_amount: existingTx.change_amount,
-      customer_name_snapshot: existingTx.customer_name_snapshot,
-      customer_phone_snapshot: existingTx.customer_phone_snapshot,
-      customer_membership_snapshot: existingTx.customer_membership_snapshot ?? null,
-      cashier_name: existingTx.cashier_name || cashierName,
-      items: existingItems.results || [],
-    };
-
+    const receipt = await hydratePublicReceipt(c.env.DB, existingTx, cashierName);
     return c.json(receipt, 200);
   }
 
@@ -168,6 +147,8 @@ transactionsRouter.post('/', async (c) => {
   const activeDiscounts = activeDiscountsResult.results || [];
 
   // Recalculate price, per-item discounts FIRST, & HPP strictly on server (Integer currency only)
+  let grossSubtotal = 0;
+  let totalItemDiscounts = 0;
   let subtotalAfterItemDiscounts = 0;
   let totalCostAmount = 0;
 
@@ -199,6 +180,7 @@ transactionsRouter.post('/', async (c) => {
         ? `${item.custom_name} (${item.notes.trim()})`
         : item.custom_name;
 
+      grossSubtotal += subtotal;
       subtotalAfterItemDiscounts += subtotal;
 
       calculatedItems.push({
@@ -241,12 +223,14 @@ transactionsRouter.post('/', async (c) => {
       now
     );
     const effectiveSellPrice = productDiscountRes.effectiveSellPrice;
-    const unitDiscount = productDiscountRes.unitDiscount;
     const costPrice = Math.round(product.cost_price);
+    const lineGross = Math.round(item.qty * basePrice);
     const subtotal = Math.round(item.qty * effectiveSellPrice);
     const costSubtotal = Math.round(item.qty * costPrice);
-    const lineItemDiscountSnapshot = Math.round(item.qty * unitDiscount);
+    const lineItemDiscountSnapshot = Math.max(0, lineGross - subtotal);
 
+    grossSubtotal += lineGross;
+    totalItemDiscounts += lineItemDiscountSnapshot;
     subtotalAfterItemDiscounts += subtotal;
     totalCostAmount += costSubtotal;
 
@@ -305,12 +289,33 @@ transactionsRouter.post('/', async (c) => {
   const cartDiscountAmount = cartDiscountRes.cartDiscount;
   const appliedDiscountId = cartDiscountRes.discount?.id ?? null;
   const totalAmount = cartDiscountRes.totalAmount;
+  const totalDiscountAmount = totalItemDiscounts + cartDiscountAmount;
 
-  // Payment method validation and change calculation
+  // Payment method validation, Tempo down-payment (DP), and change calculation
+  const isTempo = payload.is_tempo === true || payload.payment_method === 'TEMPO';
+  const persistedPaymentMethod = isTempo ? 'TEMPO' : payload.payment_method;
+  const dpAmount = isTempo ? Math.round(payload.down_payment_amount ?? 0) : 0;
+  const persistedPaymentReference =
+    isTempo && dpAmount === 0 ? null : payload.payment_reference?.trim() || null;
+
+  if (isTempo && ((totalAmount === 0 && dpAmount > 0) || (totalAmount > 0 && dpAmount >= totalAmount))) {
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      totalAmount === 0
+        ? 'Total tagihan Rp 0 tidak dapat disertai uang muka / DP'
+        : 'Uang muka harus lebih kecil dari total tagihan; nonaktifkan opsi Tempo untuk pembayaran penuh'
+    );
+  }
+
   let cashReceived: number | null = null;
   let changeAmount: number | null = null;
 
-  if (payload.payment_method === 'CASH') {
+  if (isTempo) {
+    cashReceived = dpAmount > 0 ? dpAmount : 0;
+    changeAmount = 0;
+  } else if (payload.payment_method === 'CASH') {
     if (payload.cash_received === undefined || payload.cash_received < totalAmount) {
       return errorResponse(
         c,
@@ -326,25 +331,23 @@ transactionsRouter.post('/', async (c) => {
     changeAmount = 0;
   }
 
-  const transactionId = generateUUIDv7();
-  const invoiceNumber = await generateUniqueInvoiceNumber(c.env.DB);
+  const dueDate = payload.due_date ?? null;
 
-  // 3. PREPARE ATOMIC D1 BATCH
+  const transactionId = generateUUIDv7();
+  const wibDateStr = getWibDateString(new Date(now));
+
+  // 3. PREPARE ATOMIC D1 BATCH (ALL mutations including invoice_counters & customers inside batch!)
   // eslint-disable-next-line @typescript-eslint/no-explicit-any
   const statements: any[] = [];
 
-  // Customer CRM Upsert (only register/increment CRM record if phone number is provided)
-  let customerId: string | null = null;
+  // Statement 0: Reserve daily invoice counter atomically inside the transaction
+  statements.push(buildInvoiceCounterBatchStatement(c.env.DB, wibDateStr));
+
+  // Statement 1: Atomic Customer CRM Upsert inside batch so aborted batches never inflate stats
   const membershipType = payload.customer?.membership_type ?? 'KONCO';
   const membershipSnapshot = payload.customer ? membershipType : null;
+  const hasCustomerPhone = Boolean(payload.customer?.phone);
   if (payload.customer?.phone) {
-    const existingCustomer = await c.env.DB
-      .prepare('SELECT id FROM customers WHERE phone = ?')
-      .bind(payload.customer.phone)
-      .first<{ id: string }>();
-
-    customerId = existingCustomer?.id || generateUUIDv7();
-
     statements.push(
       c.env.DB
         .prepare(
@@ -358,7 +361,7 @@ transactionsRouter.post('/', async (c) => {
              last_visit_at = excluded.last_visit_at`
         )
         .bind(
-          customerId,
+          generateUUIDv7(),
           payload.customer.phone,
           payload.customer.name,
           membershipType,
@@ -369,33 +372,36 @@ transactionsRouter.post('/', async (c) => {
     );
   }
 
-  // Insert Transaction Header
+  // Insert Transaction Header referencing in-batch invoice_counters & customers rows
+  const customerIdExpr = hasCustomerPhone ? '(SELECT id FROM customers WHERE phone = ?)' : 'NULL';
   statements.push(
     c.env.DB
       .prepare(
         `INSERT INTO transactions (
            id, idempotency_key, invoice_number, cashier_id, customer_id,
            customer_name_snapshot, customer_phone_snapshot, customer_membership_snapshot,
-           order_type, payment_method, payment_reference,
+           order_type, payment_method, payment_reference, due_date,
            subtotal_before_discount, discount_amount, discount_id,
            total_amount, total_cost_amount, cash_received,
            change_amount, status, order_status, order_completed_at, created_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', 'PROCESSING', NULL, ?)`
+         ) VALUES (?, ?, ${INVOICE_NUMBER_FROM_COUNTER_SQL}, ?, ${customerIdExpr}, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'COMPLETED', 'PROCESSING', NULL, ?)`
       )
       .bind(
         transactionId,
         payload.idempotency_key,
-        invoiceNumber,
+        wibDateStr,
+        wibDateStr,
         cashierId,
-        customerId,
+        ...(hasCustomerPhone ? [payload.customer!.phone!] : []),
         payload.customer?.name || null,
         payload.customer?.phone || null,
         membershipSnapshot,
         payload.order_type ?? 'DINE_IN',
-        payload.payment_method,
-        payload.payment_reference || null,
-        subtotalAfterItemDiscounts,
-        cartDiscountAmount,
+        persistedPaymentMethod,
+        persistedPaymentReference,
+        dueDate,
+        grossSubtotal,
+        totalDiscountAmount,
         appliedDiscountId,
         totalAmount,
         totalCostAmount,
@@ -404,6 +410,36 @@ transactionsRouter.post('/', async (c) => {
         now
       )
   );
+
+  // Insert initial down-payment (DP) into receivable_payments if Tempo with DP > 0
+  if (isTempo && dpAmount > 0) {
+    const dpMethod = payload.payment_method === 'TEMPO' ? 'CASH' : payload.payment_method;
+    const dpNotes = persistedPaymentReference
+      ? `Uang Muka / DP (${persistedPaymentReference})`
+      : 'Uang Muka / DP saat transaksi';
+
+    statements.push(
+      c.env.DB
+        .prepare(
+          `INSERT INTO receivable_payments (
+             id, transaction_id, idempotency_key, amount, payment_date,
+             payment_method, notes, created_by, created_by_name_snapshot, created_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+        )
+        .bind(
+          generateUUIDv7(),
+          transactionId,
+          payload.idempotency_key,
+          dpAmount,
+          getTodayWibDateString(now),
+          dpMethod,
+          dpNotes,
+          cashierId,
+          cashierName,
+          now
+        )
+    );
+  }
 
   // Insert Transaction Items
   for (const item of calculatedItems) {
@@ -442,7 +478,6 @@ transactionsRouter.post('/', async (c) => {
     const product = productMap.get(productId)!;
     if (product.inventory_type === 'TRACKED_STOCK') {
       hasTrackedStockSold = true;
-      const stockAfter = product.stock_qty - soldQty;
 
       statements.push(
         c.env.DB
@@ -462,15 +497,20 @@ transactionsRouter.post('/', async (c) => {
             `INSERT INTO inventory_logs (
                id, product_id, transaction_id, change_type, qty_delta,
                stock_after, notes, created_by, created_at
-             ) VALUES (?, ?, ?, 'SALE', ?, ?, ?, ?, ?)`
+             ) VALUES (
+               ?, ?, ?, 'SALE', ?,
+               (SELECT stock_qty FROM products WHERE id = ?),
+               'Penjualan kasir (' || (SELECT invoice_number FROM transactions WHERE id = ?) || ')',
+               ?, ?
+             )`
           )
           .bind(
             generateUUIDv7(),
             productId,
             transactionId,
             -soldQty,
-            stockAfter,
-            `Penjualan kasir (${invoiceNumber})`,
+            productId,
+            transactionId,
             cashierId,
             now
           )
@@ -505,20 +545,49 @@ transactionsRouter.post('/', async (c) => {
         'Stok tidak mencukupi untuk memproses pesanan akibat perubahan stok konkuren'
       );
     }
+    if (errMsg.includes('UNIQUE constraint failed') && errMsg.includes('idempotency_key')) {
+      const winnerTx = await c.env.DB
+        .prepare(
+          `SELECT t.*, u.name as cashier_name
+           FROM transactions t
+           LEFT JOIN users u ON u.id = t.cashier_id
+           WHERE t.idempotency_key = ?`
+        )
+        .bind(payload.idempotency_key)
+        .first<TransactionWithCashierRow>();
+
+      if (winnerTx) {
+        const receipt = await hydratePublicReceipt(c.env.DB, winnerTx, cashierName);
+        return c.json(receipt, 200);
+      }
+    }
     console.error('Failed to execute checkout batch in D1:', err);
     return errorResponse(c, 500, 'INTERNAL_ERROR', 'Gagal memproses transaksi di database');
   }
 
+  // Read committed invoice_number generated inside batch
+  const createdTxRow = await c.env.DB
+    .prepare('SELECT invoice_number FROM transactions WHERE id = ?')
+    .bind(transactionId)
+    .first<{ invoice_number: string }>();
+  const invoiceNumber = createdTxRow?.invoice_number || `KCK-${wibDateStr}-0001`;
+
   // 5. CONSTRUCT RECEIPT & ASYNC OWNER AUDIT
+  const initialPaidAmount = isTempo ? dpAmount : totalAmount;
+  const initialRemainingAmount = isTempo ? Math.max(0, totalAmount - dpAmount) : 0;
+
   const publicReceipt: PublicReceiptData = {
     invoice_number: invoiceNumber,
     created_at: now,
     status: 'COMPLETED',
     order_type: payload.order_type ?? 'DINE_IN',
-    payment_method: payload.payment_method,
-    payment_reference: payload.payment_reference || null,
-    subtotal_before_discount: subtotalAfterItemDiscounts,
-    discount_amount: cartDiscountAmount,
+    payment_method: persistedPaymentMethod,
+    payment_reference: persistedPaymentReference,
+    due_date: dueDate,
+    paid_amount: initialPaidAmount,
+    remaining_amount: initialRemainingAmount,
+    subtotal_before_discount: grossSubtotal,
+    discount_amount: totalDiscountAmount,
     discount_id: appliedDiscountId,
     total_amount: totalAmount,
     cash_received: cashReceived,
@@ -539,15 +608,7 @@ transactionsRouter.post('/', async (c) => {
   const notificationProvider =
     c.get('notificationProvider') || getNotificationProvider(c.env);
 
-  const backgroundTask = notificationProvider
-    .sendOwnerAuditReceipt(auditPayload)
-    .catch((err) => {
-      console.error('Safe background audit notification error:', err);
-    });
-
-  if (c.executionCtx?.waitUntil) {
-    c.executionCtx.waitUntil(backgroundTask);
-  }
+  runInBackground(c, notificationProvider.sendOwnerAuditReceipt(auditPayload));
 
   return c.json(publicReceipt, 200);
 });
@@ -565,6 +626,17 @@ transactionsRouter.get('/', async (c) => {
       `SELECT t.id, t.invoice_number, t.created_at, t.status,
               COALESCE(t.order_type, 'DINE_IN') as order_type,
               t.payment_method,
+              t.due_date,
+              CASE
+                WHEN t.payment_method = 'TEMPO'
+                THEN COALESCE((SELECT SUM(amount) FROM receivable_payments WHERE transaction_id = t.id), 0)
+                ELSE t.total_amount
+              END as paid_amount,
+              CASE
+                WHEN t.payment_method = 'TEMPO'
+                THEN MAX(0, t.total_amount - COALESCE((SELECT SUM(amount) FROM receivable_payments WHERE transaction_id = t.id), 0))
+                ELSE 0
+              END as remaining_amount,
               t.total_amount, t.cash_received, t.change_amount, t.voided_at,
               t.void_reason, t.void_approved_by,
               COALESCE(t.order_status, 'PROCESSING') as order_status,

@@ -10,7 +10,8 @@ import { errorResponse } from '../utils/errors';
 import {
   createAuthToken,
   computeTokenExpiresInSeconds,
-  DEFAULT_JWT_SECRET,
+  resolveJwtSecret,
+  requireAuth,
 } from '../middleware/auth';
 
 // Dummy PBKDF2 hash (10,000 iterations) to keep timing uniform when username does not exist
@@ -42,13 +43,17 @@ authRouter.post('/login', async (c) => {
 
   const user = await c.env.DB
     .prepare(
-      `SELECT id, username, name, role, password_hash, is_active
+      `SELECT id, username, name, role, password_hash, is_active, token_version
        FROM users
        WHERE username = ? COLLATE NOCASE AND is_active = 1
        LIMIT 1`
     )
     .bind(username)
-    .first<Pick<UserEntity, 'id' | 'username' | 'name' | 'role' | 'password_hash' | 'is_active'>>();
+    .first<
+      Pick<UserEntity, 'id' | 'username' | 'name' | 'role' | 'password_hash' | 'is_active'> & {
+        token_version?: number;
+      }
+    >();
 
   if (!user || !user.password_hash) {
     await verifyPassword(password, DUMMY_PASSWORD_HASH);
@@ -61,27 +66,32 @@ authRouter.post('/login', async (c) => {
   }
 
   // Silent Cashier Attendance: record login timestamp ONLY for CASHIER without exposing any notice
+  let attendanceId: string | undefined;
   if (user.role === 'CASHIER') {
     try {
+      const candidateAttendanceId = generateUUIDv7();
       await c.env.DB
         .prepare(
           `INSERT INTO attendance_logs (id, user_id, username_snapshot, name_snapshot, login_at)
            VALUES (?, ?, ?, ?, ?)`
         )
-        .bind(generateUUIDv7(), user.id, user.username, user.name, Date.now())
+        .bind(candidateAttendanceId, user.id, user.username, user.name, Date.now())
         .run();
+      attendanceId = candidateAttendanceId;
     } catch (err) {
       console.error('Silent attendance insert warning:', err);
     }
   }
 
-  const secret = c.env.SYSTEM_SECRET || DEFAULT_JWT_SECRET;
+  const secret = resolveJwtSecret(c.env);
   const token = await createAuthToken(
     {
       id: user.id,
       username: user.username,
       name: user.name,
       role: user.role,
+      ...(attendanceId ? { attendance_id: attendanceId } : {}),
+      token_version: user.token_version ?? 1,
     },
     secret,
     computeTokenExpiresInSeconds(user.role)
@@ -95,5 +105,56 @@ authRouter.post('/login', async (c) => {
       name: user.name,
       role: user.role,
     },
+  });
+});
+
+/**
+ * POST /api/auth/logout
+ * Silent Cashier Attendance Logout: stamps logout_at on the active cashier shift session.
+ */
+authRouter.post('/logout', requireAuth(), async (c) => {
+  const user = c.get('user')!;
+  let logoutAt: number | null = null;
+
+  if (user.role === 'CASHIER') {
+    const now = Date.now();
+    try {
+      const row = user.attendance_id
+        ? await c.env.DB
+            .prepare('SELECT id, logout_at FROM attendance_logs WHERE id = ? AND user_id = ?')
+            .bind(user.attendance_id, user.id)
+            .first<{ id: string; logout_at: number | null }>()
+        : await c.env.DB
+            .prepare(
+              `SELECT id, logout_at
+               FROM attendance_logs
+               WHERE user_id = ? AND logout_at IS NULL
+               ORDER BY login_at DESC
+               LIMIT 1`
+            )
+            .bind(user.id)
+            .first<{ id: string; logout_at: number | null }>();
+
+      if (row) {
+        if (row.logout_at !== null && row.logout_at !== undefined) {
+          logoutAt = row.logout_at;
+        } else {
+          await c.env.DB
+            .prepare(
+              'UPDATE attendance_logs SET logout_at = ? WHERE id = ? AND user_id = ? AND logout_at IS NULL'
+            )
+            .bind(now, row.id, user.id)
+            .run();
+          logoutAt = now;
+        }
+      }
+    } catch (err) {
+      console.error('Silent attendance logout warning:', err);
+    }
+  }
+
+  return c.json({
+    success: true,
+    logout_at: logoutAt,
   });
 });

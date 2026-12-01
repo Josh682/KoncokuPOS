@@ -1,6 +1,7 @@
 import { Hono } from 'hono';
 import {
   AdminCreateUserSchema,
+  AdminUpdateOwnerProfileSchema,
   AdminUpdateUserSchema,
   AttendanceQuerySchema,
   hashPassword,
@@ -9,9 +10,19 @@ import {
   type AttendanceLogEntity,
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
+import {
+  computeTokenExpiresInSeconds,
+  createAuthToken,
+  resolveJwtSecret,
+} from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
 
 export const adminUsersRouter = new Hono<AppContext>();
+
+function isUniqueUsernameError(err: unknown): boolean {
+  const msg = String((err as Error)?.message || '');
+  return msg.includes('UNIQUE constraint failed') && msg.toLowerCase().includes('username');
+}
 
 /**
  * GET /api/admin/users
@@ -77,13 +88,26 @@ adminUsersRouter.post('/users', async (c) => {
   const id = generateUUIDv7();
   const passwordHash = await hashPassword(password);
 
-  await c.env.DB
-    .prepare(
-      `INSERT INTO users (id, username, name, role, password_hash, pin_hash, is_active, created_at)
-       VALUES (?, ?, ?, 'CASHIER', ?, '', 1, ?)`
-    )
-    .bind(id, username, name, passwordHash, now)
-    .run();
+  try {
+    await c.env.DB
+      .prepare(
+        `INSERT INTO users (id, username, name, role, password_hash, pin_hash, is_active, created_at)
+         VALUES (?, ?, ?, 'CASHIER', ?, '', 1, ?)`
+      )
+      .bind(id, username, name, passwordHash, now)
+      .run();
+  } catch (err: unknown) {
+    if (isUniqueUsernameError(err)) {
+      return errorResponse(
+        c,
+        409,
+        'USERNAME_ALREADY_EXISTS',
+        `Username '${username}' sudah digunakan oleh akun lain`,
+        { username }
+      );
+    }
+    throw err;
+  }
 
   const createdUser: PublicUser = {
     id,
@@ -168,15 +192,30 @@ adminUsersRouter.patch('/users/:id', async (c) => {
   const nextPasswordHash = data.password
     ? await hashPassword(data.password)
     : existing.password_hash;
+  const shouldRevokeSessions = Boolean(data.password) || nextIsActive === 0;
 
-  await c.env.DB
-    .prepare(
-      `UPDATE users
-       SET username = ?, name = ?, password_hash = ?, is_active = ?
-       WHERE id = ? AND role = 'CASHIER'`
-    )
-    .bind(nextUsername, nextName, nextPasswordHash, nextIsActive, userId)
-    .run();
+  try {
+    await c.env.DB
+      .prepare(
+        `UPDATE users
+         SET username = ?, name = ?, password_hash = ?, is_active = ?
+             ${shouldRevokeSessions ? ', token_version = token_version + 1' : ''}
+         WHERE id = ? AND role = 'CASHIER'`
+      )
+      .bind(nextUsername, nextName, nextPasswordHash, nextIsActive, userId)
+      .run();
+  } catch (err: unknown) {
+    if (isUniqueUsernameError(err)) {
+      return errorResponse(
+        c,
+        409,
+        'USERNAME_ALREADY_EXISTS',
+        `Username '${nextUsername}' sudah digunakan oleh akun lain`,
+        { username: nextUsername }
+      );
+    }
+    throw err;
+  }
 
   const lastLoginRow = await c.env.DB
     .prepare('SELECT MAX(login_at) as last_login_at FROM attendance_logs WHERE user_id = ?')
@@ -223,16 +262,22 @@ adminUsersRouter.delete('/users/:id', async (c) => {
         (SELECT COUNT(*) FROM void_requests WHERE requested_by = ?) +
         (SELECT COUNT(*) FROM inventory_logs WHERE created_by = ?) +
         (SELECT COUNT(*) FROM attendance_logs WHERE user_id = ?) +
-        (SELECT COUNT(*) FROM expenses WHERE created_by = ?) AS history_count`
+        (SELECT COUNT(*) FROM expenses WHERE created_by = ?) +
+        (SELECT COUNT(*) FROM receivable_payments WHERE created_by = ?) +
+        (SELECT COUNT(*) FROM due_date_logs WHERE changed_by = ?) AS history_count`
     )
-    .bind(userId, userId, userId, userId, userId)
+    .bind(userId, userId, userId, userId, userId, userId, userId)
     .first<{ history_count: number }>();
 
   const hasHistory = (historyRow?.history_count ?? 0) > 0;
 
   if (hasHistory) {
     await c.env.DB
-      .prepare("UPDATE users SET is_active = 0 WHERE id = ? AND role = 'CASHIER'")
+      .prepare(
+        `UPDATE users
+         SET is_active = 0, token_version = token_version + 1
+         WHERE id = ? AND role = 'CASHIER'`
+      )
       .bind(userId)
       .run();
 
@@ -287,7 +332,7 @@ adminUsersRouter.get('/attendance', async (c) => {
   const result = userId
     ? await c.env.DB
         .prepare(
-          `SELECT id, user_id, username_snapshot, name_snapshot, login_at
+          `SELECT id, user_id, username_snapshot, name_snapshot, login_at, logout_at
            FROM attendance_logs
            WHERE login_at >= ? AND login_at <= ? AND user_id = ?
            ORDER BY login_at DESC
@@ -297,7 +342,7 @@ adminUsersRouter.get('/attendance', async (c) => {
         .all<AttendanceLogEntity>()
     : await c.env.DB
         .prepare(
-          `SELECT id, user_id, username_snapshot, name_snapshot, login_at
+          `SELECT id, user_id, username_snapshot, name_snapshot, login_at, logout_at
            FROM attendance_logs
            WHERE login_at >= ? AND login_at <= ?
            ORDER BY login_at DESC
@@ -308,5 +353,161 @@ adminUsersRouter.get('/attendance', async (c) => {
 
   return c.json({
     logs: result.results || [],
+  });
+});
+
+/**
+ * GET /api/admin/owner/profile
+ * Returns the currently logged-in OWNER profile (read-only self).
+ */
+adminUsersRouter.get('/owner/profile', async (c) => {
+  const currentUser = c.get('user');
+  if (!currentUser) {
+    return errorResponse(c, 401, 'UNAUTHORIZED', 'Sesi tidak ditemukan');
+  }
+
+  const profile = await c.env.DB
+    .prepare(
+      `SELECT id, username, name, role, is_active, created_at
+       FROM users
+       WHERE id = ? AND role = 'OWNER'`
+    )
+    .bind(currentUser.id)
+    .first<PublicUser>();
+
+  if (!profile) {
+    return errorResponse(c, 404, 'USER_NOT_FOUND', 'Profil owner tidak ditemukan');
+  }
+
+  return c.json({ profile });
+});
+
+/**
+ * PATCH /api/admin/owner/profile
+ * Updates the currently logged-in OWNER's own username, name, and/or password.
+ */
+adminUsersRouter.patch('/owner/profile', async (c) => {
+  const currentUser = c.get('user');
+  if (!currentUser) {
+    return errorResponse(c, 401, 'UNAUTHORIZED', 'Sesi tidak ditemukan');
+  }
+
+  let body: unknown;
+  try {
+    body = await c.req.json();
+  } catch {
+    return errorResponse(c, 400, 'VALIDATION_ERROR', 'Format JSON request tidak valid');
+  }
+
+  const parsed = AdminUpdateOwnerProfileSchema.safeParse(body);
+  if (!parsed.success) {
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      parsed.error.errors[0]?.message || 'Data pembaruan profil owner tidak valid',
+      parsed.error.flatten().fieldErrors
+    );
+  }
+
+  const existing = await c.env.DB
+    .prepare(
+      `SELECT id, username, name, role, is_active, created_at, token_version
+       FROM users
+       WHERE id = ? AND role = 'OWNER'`
+    )
+    .bind(currentUser.id)
+    .first<PublicUser & { token_version?: number }>();
+
+  if (!existing) {
+    return errorResponse(c, 404, 'USER_NOT_FOUND', 'Profil owner tidak ditemukan');
+  }
+
+  const updates = parsed.data;
+
+  if (updates.username && updates.username !== existing.username) {
+    const dup = await c.env.DB
+      .prepare('SELECT id FROM users WHERE lower(username) = lower(?) AND id != ?')
+      .bind(updates.username, currentUser.id)
+      .first<{ id: string }>();
+
+    if (dup) {
+      return errorResponse(
+        c,
+        409,
+        'USERNAME_ALREADY_EXISTS',
+        `Username '${updates.username}' sudah digunakan`,
+        { username: updates.username }
+      );
+    }
+  }
+
+  const setClauses: string[] = [];
+  const bindings: unknown[] = [];
+
+  if (updates.username !== undefined) {
+    setClauses.push('username = ?');
+    bindings.push(updates.username);
+  }
+  if (updates.name !== undefined) {
+    setClauses.push('name = ?');
+    bindings.push(updates.name);
+  }
+  let nextTokenVersion = existing.token_version ?? 1;
+  if (updates.password !== undefined) {
+    const newHash = await hashPassword(updates.password);
+    setClauses.push('password_hash = ?', 'token_version = token_version + 1');
+    bindings.push(newHash);
+    nextTokenVersion += 1;
+  }
+
+  bindings.push(currentUser.id);
+
+  try {
+    await c.env.DB
+      .prepare(`UPDATE users SET ${setClauses.join(', ')} WHERE id = ? AND role = 'OWNER'`)
+      .bind(...bindings)
+      .run();
+  } catch (err: unknown) {
+    if (isUniqueUsernameError(err)) {
+      return errorResponse(
+        c,
+        409,
+        'USERNAME_ALREADY_EXISTS',
+        `Username '${updates.username || ''}' sudah digunakan`,
+        { username: updates.username }
+      );
+    }
+    throw err;
+  }
+
+  const updated: PublicUser = {
+    id: existing.id,
+    username: updates.username ?? existing.username,
+    name: updates.name ?? existing.name,
+    role: 'OWNER',
+    is_active: existing.is_active,
+    created_at: existing.created_at,
+  };
+
+  let freshToken: string | undefined;
+  if (updates.password !== undefined) {
+    const secret = resolveJwtSecret(c.env);
+    freshToken = await createAuthToken(
+      {
+        id: updated.id,
+        username: updated.username,
+        name: updated.name,
+        role: 'OWNER',
+        token_version: nextTokenVersion,
+      },
+      secret,
+      computeTokenExpiresInSeconds('OWNER')
+    );
+  }
+
+  return c.json({
+    profile: updated,
+    ...(freshToken ? { token: freshToken } : {}),
   });
 });

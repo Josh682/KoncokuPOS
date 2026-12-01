@@ -12,7 +12,7 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
 
   const migrationsDir = path.resolve(__dirname, '../migrations');
   const schemaPath = path.resolve(migrationsDir, '0001_init_schema.sql');
-  const seedPath = path.resolve(migrationsDir, 'seed.sql');
+  const seedPath = path.resolve(migrationsDir, '../seeds/seed.sql');
 
   const schemaSql = fs.readFileSync(schemaPath, 'utf8');
   const seedSql = fs.readFileSync(seedPath, 'utf8');
@@ -24,6 +24,11 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
   });
 
   it('successfully applies 0001_init_schema.sql, 0002_v2_features.sql, and seed.sql', () => {
+    const migrationSqlFiles = fs
+      .readdirSync(migrationsDir)
+      .filter((file) => file.endsWith('.sql'));
+    expect(migrationSqlFiles.every((file) => /^\d{4}_.*\.sql$/.test(file))).toBe(true);
+
     expect(() => {
       applyMigrations(db, { migrationsDir, seed: true });
     }).not.toThrow();
@@ -49,9 +54,13 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
       'attendance_logs',
       'customers',
       'discounts',
+      'due_date_logs',
       'expenses',
       'inventory_logs',
+      'invoice_counters',
+      'product_images',
       'products',
+      'receivable_payments',
       'system_meta',
       'transaction_items',
       'transactions',
@@ -200,7 +209,16 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
       `);
 
       const applied = applyMigrations(db, { migrationsDir, seed: false });
-      expect(applied).toEqual(['0002_v2_features.sql']);
+      expect(applied).toEqual([
+        '0002_v2_features.sql',
+        '0003_expense_void.sql',
+        '0004_attendance_logout.sql',
+        '0005_receivables_and_due_date.sql',
+        '0006_receivable_payment_qris.sql',
+        '0007_production_hardening.sql',
+        '0008_auth_token_version.sql',
+        '0009_product_images.sql',
+      ]);
 
       // Running a second time is idempotent no-op
       const appliedAgain = applyMigrations(db, { migrationsDir, seed: false });
@@ -299,6 +317,21 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
           VALUES ('e1', 'exp-1', 'Es Batu', 'OPERATIONAL', 0, 'CASH', '01931000-0000-7000-8000-000000000002', 'Kasir Utama', 1000);
         `);
       }).toThrow(/constraint/i);
+
+      // Receivables: TEMPO transaction + partial payments + overpayment trigger guard
+      db.exec(`
+        INSERT INTO transactions (id, idempotency_key, invoice_number, cashier_id, payment_method, due_date, total_amount, total_cost_amount, status, created_at)
+        VALUES ('tx-tempo', 'idemp-tempo', 'INV-TEMPO-1', '01931000-0000-7000-8000-000000000002', 'TEMPO', '2026-11-30', 2000000, 1200000, 'COMPLETED', 1000);
+        INSERT INTO receivable_payments (id, transaction_id, idempotency_key, amount, payment_date, payment_method, notes, created_by, created_by_name_snapshot, created_at)
+        VALUES ('rp-1', 'tx-tempo', 'idemp-rp-1', 800000, '2026-11-28', 'TRANSFER', 'Transfer tahap 1', '01931000-0000-7000-8000-000000000002', 'Kasir Utama', 2000);
+      `);
+
+      expect(() => {
+        db.exec(`
+          INSERT INTO receivable_payments (id, transaction_id, idempotency_key, amount, payment_date, payment_method, notes, created_by, created_by_name_snapshot, created_at)
+          VALUES ('rp-over', 'tx-tempo', 'idemp-rp-over', 1200001, '2026-11-29', 'CASH', 'Kelebihan', '01931000-0000-7000-8000-000000000002', 'Kasir Utama', 3000);
+        `);
+      }).toThrow(/PAYMENT_EXCEEDS_REMAINING/);
     });
   });
 });
