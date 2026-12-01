@@ -67,11 +67,13 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
     return (
       <div
         data-testid="public-receipt-loading"
-        className="flex min-h-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900"
+        className="flex min-h-[100dvh] items-center justify-center bg-[#F7F4EE] p-4 font-sans text-stone-900"
       >
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-white border-t-transparent" />
-          <p className="text-xs font-semibold text-[#F4F0E8]">Memuat Struk Digital...</p>
+        <div className="w-full max-w-[420px] rounded-2xl border border-stone-200 bg-white p-6 shadow-card space-y-4">
+          <div className="mx-auto h-9 w-32 rounded bg-stone-200/80" />
+          <div className="h-4 w-2/3 mx-auto rounded bg-stone-200/80" />
+          <div className="h-24 w-full rounded-xl bg-stone-100" />
+          <p className="text-center text-xs font-medium text-stone-500">Memuat Struk Digital...</p>
         </div>
       </div>
     );
@@ -81,13 +83,13 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
     return (
       <div
         data-testid="public-receipt-error"
-        className="flex min-h-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900"
+        className="flex min-h-[100dvh] items-center justify-center bg-[#F7F4EE] p-4 font-sans text-stone-900"
       >
-        <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-lg border border-stone-200">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600 font-bold text-lg mb-3">
+        <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-card border border-stone-200">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-rose-50 text-rose-700 font-semibold text-base mb-3 border border-rose-200">
             !
           </div>
-          <h2 className="text-base font-bold text-stone-900">Struk Tidak Ditemukan</h2>
+          <h2 className="text-base font-semibold text-stone-900">Struk Tidak Ditemukan</h2>
           <p className="mt-1 text-xs text-stone-600">{error || 'Data struk tidak tersedia'}</p>
         </div>
       </div>
@@ -114,14 +116,14 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
   return (
     <div
       data-testid="public-receipt-container"
-      className="flex min-h-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900"
+      className="flex min-h-[100dvh] items-center justify-center bg-[#F7F4EE] p-4 font-sans text-stone-900"
     >
-      <div className="w-full max-w-[420px] rounded-3xl bg-white p-6 shadow-xl border border-stone-200 relative overflow-hidden">
+      <div className="w-full max-w-[420px] rounded-2xl bg-white p-6 shadow-float border border-stone-200 relative overflow-hidden unslop-enter">
         {/* Void Watermark if Voided */}
         {isVoided && (
           <div
             data-testid="receipt-void-watermark"
-            className="absolute -right-8 top-10 rotate-45 bg-red-600 px-10 py-1 text-center text-xs font-black tracking-widest text-white shadow-md uppercase select-none pointer-events-none"
+            className="absolute -right-8 top-10 rotate-45 bg-red-600 px-10 py-1 text-center text-xs font-semibold tracking-widest text-white shadow-md uppercase select-none pointer-events-none"
           >
             VOID / BATAL
           </div>
@@ -141,14 +143,14 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
           {isVoided ? (
             <span
               data-testid="receipt-status-badge"
-              className="rounded-xl bg-red-100 px-4 py-1 text-xs font-black tracking-wider text-red-700 border border-red-300 uppercase"
+              className="rounded-xl bg-red-100 px-4 py-1 text-xs font-semibold tracking-wider text-red-700 border border-red-300 uppercase"
             >
               DIBATALKAN / VOID
             </span>
           ) : isPending ? (
             <span
               data-testid="receipt-status-badge"
-              className="rounded-xl bg-amber-100 px-4 py-1 text-xs font-black tracking-wider text-amber-800 border border-amber-300 uppercase"
+              className="rounded-xl bg-amber-100 px-4 py-1 text-xs font-semibold tracking-wider text-amber-800 border border-amber-300 uppercase"
             >
               DALAM PROSES VOID
             </span>
@@ -159,7 +161,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
           ) : (
             <span
               data-testid="receipt-status-badge"
-              className="rounded-xl bg-emerald-100 px-4 py-1 text-xs font-black tracking-wider text-emerald-800 border border-emerald-300 uppercase"
+              className="rounded-xl bg-emerald-100 px-4 py-1 text-xs font-semibold tracking-wider text-emerald-800 border border-emerald-300 uppercase"
             >
               LUNAS
             </span>
@@ -229,7 +231,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
                   <div>
                     <div className="font-medium flex items-center gap-1">
                       {isCustom && (
-                        <span className="rounded bg-amber-600 px-1 py-0.5 text-[9px] font-black text-white">
+                        <span className="rounded bg-amber-600 px-1 py-0.5 text-[9px] font-semibold text-white">
                           CUSTOM
                         </span>
                       )}
@@ -280,7 +282,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
             </>
           )}
 
-          <div className="flex justify-between font-black text-stone-900 text-sm">
+          <div className="flex justify-between font-semibold text-stone-900 text-sm">
             <span>Total Tagihan</span>
             <span>{formatRupiah(receipt.total_amount)}</span>
           </div>
@@ -304,7 +306,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
               )}
               <div className="flex justify-between text-[#5C3D28]">
                 <span>Sisa Tagihan</span>
-                <span className="font-black text-[#b34f14]">
+                <span className="font-semibold text-[#b34f14]">
                   {formatRupiah(receivableStatus.remaining_amount)}
                 </span>
               </div>

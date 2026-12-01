@@ -1,4 +1,15 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import {
+  AlertTriangleIcon,
+  CheckIcon,
+  CloudUploadIcon,
+  CogIcon,
+  DownloadIcon,
+  HourglassIcon,
+  ImageIcon,
+  RefreshIcon,
+  XIcon,
+} from '../common/Icons';
 import { type AdminBulkImportProductItem } from '@koncoku/shared';
 import { posRepository, type BulkImportProductsResult, type IPosRepository } from '../../services/posRepository';
 import {
@@ -337,16 +348,17 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
       {...dialogProps}
       aria-labelledby={titleId}
       data-testid="catalog-import-dialog"
-      className="m-auto w-[calc(100%-2rem)] max-w-5xl rounded-3xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:flex-col max-h-[92dvh] overflow-hidden"
+      className="m-auto w-[calc(100%-2rem)] max-w-5xl rounded-2xl border border-stone-200 bg-white p-0 text-stone-900 shadow-float backdrop:bg-stone-950/45 backdrop:backdrop-blur-xs open:flex open:flex-col max-h-[92dvh] overflow-hidden"
     >
       <div className="flex max-h-[92dvh] flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-6 py-4">
+        <div className="flex items-center justify-between border-b border-stone-200 bg-[#FDFBF7] px-6 py-4">
           <div>
-            <h2 id={titleId} className="text-base font-black text-stone-900">
-              📥 Import Menu Massal via Excel (.xlsx) &amp; Foto Produk
+            <h2 id={titleId} className="flex items-center gap-2 text-base font-semibold text-stone-900">
+              <DownloadIcon className="h-4 w-4 shrink-0 text-stone-600" />
+              <span>Import Menu Massal via Excel (.xlsx) &amp; Foto Produk</span>
             </h2>
             <p className="mt-0.5 text-xs text-stone-600">
-              Upsert produk katalog secara atomik berdasarkan SKU dengan dukungan kompresi `.webp`
+              Upsert produk katalog secara atomik berdasarkan SKU dengan dukungan kompresi WebP
               &lt; 40 KB dan upload foto bertahap.
             </p>
           </div>
@@ -355,9 +367,9 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
             onClick={requestClose}
             disabled={isSubmitting}
             aria-label="Tutup modal import Excel"
-            className="rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-stone-100 disabled:opacity-50"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 disabled:opacity-50"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -365,7 +377,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
           {/* Mandatory 6 Columns + 1 Optional Photo Column Spec */}
           <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-amber-200 bg-amber-50/70 p-4">
             <div className="space-y-1">
-              <div className="font-black text-amber-950 uppercase tracking-wider">
+              <div className="font-semibold text-amber-950 uppercase tracking-wider">
                 6 Kolom Wajib File Excel + 1 Kolom Opsional
               </div>
               <p className="text-amber-900">
@@ -386,7 +398,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
               type="button"
               data-testid="download-menu-template-button"
               onClick={() => void downloadMenuTemplateXlsx()}
-              className="rounded-xl border border-amber-400 bg-white px-3.5 py-2 font-bold text-amber-900 shadow-xs hover:bg-amber-100 active:scale-95 transition-all"
+              className="rounded-xl border border-amber-400 bg-white px-3.5 py-2 font-bold text-amber-900 shadow-xs hover:bg-amber-100 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
             >
               ⬇️ Unduh Template .xlsx
             </button>
@@ -496,16 +508,18 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
               className="rounded-2xl border border-stone-200 bg-stone-50 p-4 space-y-2"
             >
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <label htmlFor={progressId} className="font-black text-stone-900 uppercase">
+                <label htmlFor={progressId} className="font-semibold text-stone-900 uppercase">
                   Progres Kompresi &amp; Upload Foto ({completedPhotoCount}/{photoTaskList.length})
                 </label>
                 <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
-                    ✓ Sukses: {uploadedPhotoCount}
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 text-emerald-800">
+                    <CheckIcon className="h-3 w-3 shrink-0" />
+                    <span>Sukses: {uploadedPhotoCount}</span>
                   </span>
                   {failedPhotoTasks.length > 0 && (
-                    <span className="rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">
-                      ✕ Gagal: {failedPhotoTasks.length}
+                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 text-rose-800">
+                      <XIcon className="h-3 w-3 shrink-0" />
+                      <span>Gagal: {failedPhotoTasks.length}</span>
                     </span>
                   )}
                 </div>
@@ -535,33 +549,39 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
           {parseResult && (
             <div className="space-y-2.5">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <h3 id={previewTitleId} className="font-black text-stone-900 uppercase">
+                <h3 id={previewTitleId} className="font-semibold text-stone-900 uppercase">
                   Pratinjau Data Excel &amp; Pencocokan Foto ({parseResult.rows.length} baris)
                 </h3>
                 <div className="flex flex-wrap items-center gap-2">
-                  <span className="rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-800">
-                    ✓ Data Valid: {parseResult.validItems.length}
+                  <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2.5 py-0.5 font-bold text-emerald-800">
+                    <CheckIcon className="h-3 w-3 shrink-0" />
+                    <span>Data Valid: {parseResult.validItems.length}</span>
                   </span>
                   {parseResult.invalidCount > 0 && (
-                    <span className="rounded-full bg-rose-100 px-2.5 py-0.5 font-bold text-rose-800">
-                      ✕ Error Excel: {parseResult.invalidCount}
+                    <span className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2.5 py-0.5 font-bold text-rose-800">
+                      <XIcon className="h-3 w-3 shrink-0" />
+                      <span>Error Excel: {parseResult.invalidCount}</span>
                     </span>
                   )}
                   {photoMatch.matchedRowCount > 0 && (
                     <span
                       data-testid="photo-match-count-badge"
-                      className="rounded-full bg-sky-100 px-2.5 py-0.5 font-bold text-sky-900"
+                      className="inline-flex items-center gap-1 rounded-md bg-coffee-100 px-2.5 py-0.5 font-medium text-coffee-900"
                     >
-                      🖼️ Foto Cocok: {photoMatch.matchedRowCount}
+                      <ImageIcon className="h-3 w-3 shrink-0" />
+                      <span>Foto Cocok: {photoMatch.matchedRowCount}</span>
                     </span>
                   )}
                   {(photoMatch.missingRowCount > 0 || photoMatch.ambiguousRowCount > 0) && (
                     <span
                       data-testid="photo-missing-count-badge"
-                      className="rounded-full bg-amber-100 px-2.5 py-0.5 font-bold text-amber-900"
+                      className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2.5 py-0.5 font-bold text-amber-900"
                     >
-                      ⚠ Foto Belum Ditemukan:{' '}
-                      {photoMatch.missingRowCount + photoMatch.ambiguousRowCount}
+                      <AlertTriangleIcon className="h-3 w-3 shrink-0" />
+                      <span>
+                        Foto Belum Ditemukan:{' '}
+                        {photoMatch.missingRowCount + photoMatch.ambiguousRowCount}
+                      </span>
                     </span>
                   )}
                 </div>
@@ -644,8 +664,9 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
                                 <div className="font-mono text-[11px] text-stone-700">
                                   {match.requestedName}
                                 </div>
-                                <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                                  ⚠ Belum ditemukan
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                  <AlertTriangleIcon className="h-3 w-3 shrink-0" />
+                                  <span>Belum ditemukan</span>
                                 </span>
                               </div>
                             )}
@@ -654,8 +675,9 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
                                 <div className="font-mono text-[11px] text-stone-700">
                                   {match.requestedName}
                                 </div>
-                                <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                                  ⚠ Nama ganda (tulis ekstensi)
+                                <span className="inline-flex items-center gap-1 rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
+                                  <AlertTriangleIcon className="h-3 w-3 shrink-0" />
+                                  <span>Nama ganda (tulis ekstensi)</span>
                                 </span>
                               </div>
                             )}
@@ -673,36 +695,42 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
                                     {match.file?.name}
                                   </div>
                                   {!task && (
-                                    <span className="inline-block rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900">
-                                      ✓ Cocok ({formatKb(match.file?.size || 0)})
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-coffee-100 px-2 py-0.5 text-[11px] font-medium text-coffee-900">
+                                      <CheckIcon className="h-3 w-3 shrink-0" />
+                                      <span>Cocok ({formatKb(match.file?.size || 0)})</span>
                                     </span>
                                   )}
                                   {task?.status === 'QUEUED' && (
-                                    <span className="inline-block rounded-full bg-stone-100 px-2 py-0.5 text-[10px] font-bold text-stone-700">
-                                      ⏳ Antre upload
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-stone-100 px-2 py-0.5 text-[11px] font-medium text-stone-700">
+                                      <HourglassIcon className="h-3 w-3 shrink-0" />
+                                      <span>Antre upload</span>
                                     </span>
                                   )}
                                   {task?.status === 'COMPRESSING' && (
-                                    <span className="inline-block rounded-full bg-amber-100 px-2 py-0.5 text-[10px] font-bold text-amber-900">
-                                      ⚙ Kompresi...
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-amber-100 px-2 py-0.5 text-[11px] font-medium text-amber-900">
+                                      <CogIcon className="h-3 w-3 shrink-0 animate-spin" />
+                                      <span>Kompresi...</span>
                                     </span>
                                   )}
                                   {task?.status === 'UPLOADING' && (
-                                    <span className="inline-block rounded-full bg-sky-100 px-2 py-0.5 text-[10px] font-bold text-sky-900">
-                                      ☁ Mengunggah...
+                                    <span className="inline-flex items-center gap-1 rounded-md bg-coffee-100 px-2 py-0.5 text-[11px] font-medium text-coffee-900">
+                                      <CloudUploadIcon className="h-3 w-3 shrink-0" />
+                                      <span>Mengunggah...</span>
                                     </span>
                                   )}
                                   {task?.status === 'UPLOADED' && (
-                                    <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                      ✓ Siap ({formatKb(task.compressedBytes || task.originalBytes)})
+                                    <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                      <CheckIcon className="h-3 w-3 shrink-0" />
+                                      <span>Siap ({formatKb(task.compressedBytes || task.originalBytes)})</span>
                                     </span>
                                   )}
                                   {task?.status === 'FAILED' && (
                                     <span
                                       title={task.error}
-                                      className="inline-block rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800"
+                                      className="inline-flex items-center gap-1 rounded-full bg-rose-100 px-2 py-0.5 text-[10px] font-bold text-rose-800"
                                     >
-                                      ✕ Gagal{task.error ? `: ${task.error}` : ''}
+                                      <XIcon className="h-3 w-3 shrink-0" />
+                                      <span>Gagal{task.error ? `: ${task.error}` : ''}</span>
                                     </span>
                                   )}
                                 </div>
@@ -711,12 +739,14 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
                           </td>
                           <td className="py-2 px-3">
                             {r.isValid ? (
-                              <span className="inline-block rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
-                                ✓ Valid
+                              <span className="inline-flex items-center gap-1 rounded-full bg-emerald-100 px-2 py-0.5 text-[10px] font-bold text-emerald-800">
+                                <CheckIcon className="h-3 w-3 shrink-0" />
+                                <span>Valid</span>
                               </span>
                             ) : (
-                              <span className="text-[11px] font-semibold text-rose-700">
-                                ✕ {r.errors.join('; ')}
+                              <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-rose-700">
+                                <XIcon className="h-3 w-3 shrink-0" />
+                                <span>{r.errors.join('; ')}</span>
                               </span>
                             )}
                           </td>
@@ -753,7 +783,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
                 type="button"
                 data-testid="skip-failed-photos-import-button"
                 onClick={() => void handleImportSubmit(true)}
-                className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-all"
+                className="rounded-xl border border-stone-300 bg-white px-4 py-2 text-xs font-bold text-stone-800 hover:bg-stone-100 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
               >
                 Tetap Import Tanpa Foto Gagal
               </button>
@@ -761,9 +791,10 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
                 type="button"
                 data-testid="retry-failed-photos-button"
                 onClick={() => void handleImportSubmit(false)}
-                className="rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700 transition-all"
+                className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
               >
-                🔄 Ulangi Foto Gagal ({failedPhotoTasks.length})
+                <RefreshIcon className="h-3.5 w-3.5 shrink-0" />
+                <span>Ulangi Foto Gagal ({failedPhotoTasks.length})</span>
               </button>
             </>
           )}
@@ -774,15 +805,22 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
               data-testid="confirm-bulk-import-button"
               disabled={!canSubmit}
               onClick={() => void handleImportSubmit(false)}
-              className="rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50 transition-all"
+              className="inline-flex items-center gap-1.5 rounded-xl bg-amber-600 px-5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 disabled:opacity-50 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
             >
-              {isProcessingPhotos
-                ? `Memproses Foto (${completedPhotoCount}/${photoTaskList.length})...`
-                : isImportingCatalog
-                  ? 'Menyimpan Katalog...'
-                  : photoMatch.matchedUniqueFiles.length > 0
-                    ? `📥 Import ${parseResult?.validItems.length || 0} Menu & ${photoMatch.matchedUniqueFiles.length} Foto`
-                    : `📥 Import ${parseResult?.validItems.length || 0} Menu`}
+              {isProcessingPhotos ? (
+                `Memproses Foto (${completedPhotoCount}/${photoTaskList.length})...`
+              ) : isImportingCatalog ? (
+                'Menyimpan Katalog...'
+              ) : (
+                <>
+                  <DownloadIcon className="h-3.5 w-3.5 shrink-0" />
+                  <span>
+                    {photoMatch.matchedUniqueFiles.length > 0
+                      ? `Import ${parseResult?.validItems.length || 0} Menu & ${photoMatch.matchedUniqueFiles.length} Foto`
+                      : `Import ${parseResult?.validItems.length || 0} Menu`}
+                  </span>
+                </>
+              )}
             </button>
           )}
         </div>

@@ -1,5 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { PublicUser } from '@koncoku/shared';
+import { CheckIcon, RefreshIcon } from '../common/Icons';
 import { posRepository } from '../../services/posRepository';
 import { useAuthStore } from '../../stores/authStore';
 import { isAbortError } from '../../utils/async';
@@ -111,9 +112,10 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
       {toast && (
         <div
           data-testid="owner-profile-toast"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 shadow-xs"
+          className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 shadow-xs"
         >
-          ✓ {toast}
+          <CheckIcon className="h-4 w-4 shrink-0" />
+          <span>{toast}</span>
         </div>
       )}
 
@@ -126,41 +128,47 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
         </div>
       )}
 
-      <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
-        <div className="flex items-center justify-between bg-[#0d4715] px-6 py-4 text-white">
+      <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">
+        <div className="flex items-center justify-between border-b border-stone-200 bg-[#FDFBF7] px-6 py-4">
           <div>
-            <h2 className="text-base font-black tracking-tight">Profil Owner</h2>
-            <p className="text-[11px] text-white/80">
-              Informasi dan pengaturan akun Anda yang sedang login.
+            <h2 className="text-base font-semibold text-stone-900">Profil Owner</h2>
+            <p className="mt-0.5 text-xs text-stone-500">
+              Informasi dan pengaturan akun yang sedang aktif
             </p>
           </div>
           <button
             type="button"
             onClick={() => void loadProfile()}
             disabled={loading}
-            className="rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 disabled:opacity-50"
+            title="Perbarui profil"
+            aria-label="Perbarui profil"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop disabled:opacity-50"
           >
-            {loading ? 'Memuat...' : 'Perbarui'}
+            <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
 
         {loading && !profile ? (
-          <div className="p-6 text-center text-xs text-stone-500">Memuat profil owner...</div>
+          <div className="p-6 space-y-4" aria-hidden="true">
+            <div className="h-14 w-full rounded-xl bg-stone-200/70" />
+            <div className="h-10 w-full rounded-lg bg-stone-200/70" />
+            <div className="h-10 w-full rounded-lg bg-stone-200/70" />
+          </div>
         ) : profile ? (
           <form onSubmit={handleSubmit} className="p-6 space-y-4">
             {/* Read-only Metadata */}
-            <div className="grid grid-cols-2 gap-3 rounded-2xl border border-[#DFCFC0] bg-[#F6F1E7] p-4 text-xs">
+            <div className="grid grid-cols-2 gap-3 rounded-xl border border-stone-200 bg-[#FAF8F4] p-4 text-xs">
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C3D28]">
+                <div className="text-xs font-medium text-stone-500">
                   Role Akun
                 </div>
-                <div className="mt-0.5 font-mono font-black text-[#2B1B12]">{profile.role}</div>
+                <div className="mt-1 font-mono font-semibold text-stone-900">{profile.role}</div>
               </div>
               <div>
-                <div className="text-[10px] font-bold uppercase tracking-wider text-[#5C3D28]">
+                <div className="text-xs font-medium text-stone-500">
                   Terdaftar Sejak
                 </div>
-                <div className="mt-0.5 font-semibold text-[#2B1B12]">
+                <div className="mt-1 font-mono font-medium text-stone-900">
                   {formatWibTimestamp(profile.created_at)}
                 </div>
               </div>
@@ -169,7 +177,7 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
             <div>
               <label
                 htmlFor="owner-profile-name"
-                className="mb-1 block text-xs font-bold uppercase tracking-wider text-stone-700"
+                className="mb-1.5 block text-xs font-medium text-stone-700"
               >
                 Nama Lengkap *
               </label>
@@ -181,14 +189,14 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
                 disabled={saving}
                 value={name}
                 onChange={(e) => setName(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm text-stone-900 focus:border-[#0d4715] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900"
               />
             </div>
 
             <div>
               <label
                 htmlFor="owner-profile-username"
-                className="mb-1 block text-xs font-bold uppercase tracking-wider text-stone-700"
+                className="mb-1.5 block text-xs font-medium text-stone-700"
               >
                 Username *
               </label>
@@ -200,14 +208,14 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
                 disabled={saving}
                 value={username}
                 onChange={(e) => setUsername(e.target.value)}
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 font-mono text-sm text-stone-900 focus:border-[#0d4715] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-stone-300 bg-white px-3 font-mono text-sm text-stone-900"
               />
             </div>
 
             <div>
               <label
                 htmlFor="owner-profile-password"
-                className="mb-1 block text-xs font-bold uppercase tracking-wider text-stone-700"
+                className="mb-1.5 block text-xs font-medium text-stone-700"
               >
                 Password Baru (Opsional)
               </label>
@@ -220,16 +228,16 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
                 placeholder="Kosongkan jika tidak ingin mengganti password"
-                className="w-full rounded-xl border border-stone-300 px-3.5 py-2.5 text-sm text-stone-900 focus:border-[#0d4715] focus:outline-none"
+                className="h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900 placeholder:text-stone-400"
               />
             </div>
 
-            <div className="flex justify-end border-t border-stone-100 pt-3">
+            <div className="flex justify-end border-t border-stone-200/80 pt-4">
               <button
                 type="submit"
                 data-testid="owner-profile-save-button"
                 disabled={saving}
-                className="rounded-xl bg-[#0d4715] px-5 py-2.5 text-xs font-bold text-white shadow hover:bg-[#0a3810] disabled:opacity-50"
+                className="h-10 rounded-lg bg-[#0d4715] px-5 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop disabled:opacity-50"
               >
                 {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
               </button>

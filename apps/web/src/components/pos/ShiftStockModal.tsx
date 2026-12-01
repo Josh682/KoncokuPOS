@@ -125,11 +125,11 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
       data-testid="shift-stock-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/60 p-4 backdrop-blur-xs"
     >
-      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-2xl">
+      <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-2xl">
         {/* Modal Header */}
         <div className="flex items-start justify-between border-b border-[#0a3810] bg-[#0d4715] px-6 py-4 text-white">
           <div>
-            <h2 className="text-base font-black text-white">
+            <h2 className="text-base font-semibold text-white">
               Atur Ketersediaan &amp; Stok Shift
             </h2>
             <p className="mt-0.5 text-xs text-white/85">

@@ -16,6 +16,15 @@ import {
 } from '../utils/format';
 import { navigateTo } from '../utils/navigation';
 import { BrandLogo } from '../components/common/BrandLogo';
+import {
+  BanknoteIcon,
+  CheckIcon,
+  ClockIcon,
+  HourglassIcon,
+  RefreshIcon,
+  XIcon,
+} from '../components/common/Icons';
+import { TableSkeletonRows } from '../components/common/Skeleton';
 import { LoginModal } from '../components/pos/LoginModal';
 import { RequestVoidModal } from '../components/pos/RequestVoidModal';
 import { WaitingVoidApprovalModal } from '../components/pos/WaitingVoidApprovalModal';
@@ -231,33 +240,38 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
   }, [transactions, processingOrders]);
 
   return (
-    <div className="h-screen max-h-screen overflow-hidden bg-[#F4F0E8] font-sans text-stone-900 flex flex-col select-none">
+    <div className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F7F4EE] font-sans text-stone-900 select-none">
+      <a href="#history-main" className="skip-link">
+        Lewati ke konten utama
+      </a>
       {!isLoggedIn && <LoginModal />}
       {/* Toast Notification */}
       {successToast && (
         <div className="fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-xl animate-in fade-in slide-in-from-top-4">
-          <span>✓</span>
+          <CheckIcon className="h-4 w-4 shrink-0" />
           <span>{successToast}</span>
           <button
             type="button"
             onClick={() => setSuccessToast(null)}
             className="ml-2 rounded-full p-1 hover:bg-emerald-700"
+            aria-label="Tutup"
           >
-            ✕
+            <XIcon className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
 
       {errorToast && (
         <div className="fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-red-600 px-4 py-3 text-xs font-bold text-white shadow-xl animate-in fade-in slide-in-from-top-4">
-          <span>✕</span>
+          <XIcon className="h-4 w-4 shrink-0" />
           <span>{errorToast}</span>
           <button
             type="button"
             onClick={() => setErrorToast(null)}
             className="ml-2 rounded-full p-1 hover:bg-red-700"
+            aria-label="Tutup"
           >
-            ✕
+            <XIcon className="h-3.5 w-3.5" />
           </button>
         </div>
       )}
@@ -316,20 +330,20 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
       )}
 
       {/* Top Navbar */}
-      <header className="flex-shrink-0 z-30 flex items-center justify-between border-b border-stone-200 bg-white px-6 py-3 shadow-xs">
+      <header className="z-30 flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-[#FDFBF7] px-6 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <BrandLogo className="h-9 w-auto object-contain" />
+          <BrandLogo className="h-8 w-auto object-contain" />
           <div className="border-l border-stone-200 pl-3">
-            <h1 className="text-sm font-black tracking-tight text-stone-900 leading-none uppercase">
+            <h1 className="text-sm font-semibold text-stone-900 leading-tight">
               Riwayat &amp; Antrean Pesanan
             </h1>
-            <span className="text-[11px] font-medium text-stone-600">
-              Bar / Kitchen Queue &amp; Log Audit Struk Selesai
-            </span>
+            <p className="text-xs text-stone-500">
+              Antrean Bar / Kitchen &amp; Log Audit Struk Selesai
+            </p>
           </div>
         </div>
 
-        <div className="flex items-center gap-3">
+        <nav aria-label="Navigasi Kasir" className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="refresh-history-button"
@@ -337,29 +351,16 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             disabled={loading}
             title={loading ? 'Memuat...' : 'Perbarui'}
             aria-label="Perbarui"
-            className="flex items-center justify-center rounded-xl border border-stone-200 bg-stone-50 p-2 text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all disabled:opacity-50"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop disabled:opacity-50"
           >
-            <svg
-              className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-              fill="none"
-              viewBox="0 0 24 24"
-              stroke="currentColor"
-              aria-hidden="true"
-            >
-              <path
-                strokeLinecap="round"
-                strokeLinejoin="round"
-                strokeWidth={2}
-                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
-              />
-            </svg>
+            <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
 
           <button
             type="button"
             data-testid="history-to-receivables-button"
             onClick={() => navigateTo('/piutang')}
-            className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 active:scale-95 transition-all shadow-xs"
+            className="inline-flex h-9 items-center rounded-lg border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
           >
             <span>Piutang</span>
           </button>
@@ -369,7 +370,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             data-testid="history-current-button"
             aria-current="page"
             onClick={() => navigateTo('/history')}
-            className="flex items-center rounded-xl border border-stone-300 bg-stone-200/80 px-3 py-1.5 text-xs font-bold text-stone-900 shadow-xs"
+            className="inline-flex h-9 items-center rounded-lg border border-stone-300 bg-[#EFE9DF] px-3 text-xs font-medium text-stone-900"
           >
             <span>Riwayat &amp; Antrean</span>
           </button>
@@ -378,78 +379,79 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             type="button"
             data-testid="back-to-pos-button"
             onClick={() => navigateTo('/')}
-            className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-stone-800 active:scale-95 transition-all"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0d4715] px-4 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
           >
             <span>Kembali ke Layar Kasir</span>
           </button>
 
-          <div className="text-right border-l border-stone-200 pl-3">
-            <div className="text-xs font-bold text-stone-900">
+          <div className="border-l border-stone-200 pl-3 text-right">
+            <div className="text-xs font-medium text-stone-900">
               {user?.username || user?.name || 'kasir'}
             </div>
-            <div className="text-[10px] text-coffee-700 font-mono font-semibold">
+            <div className="font-mono text-[11px] text-stone-500">
               {user?.role || 'CASHIER'}
             </div>
           </div>
-        </div>
+        </nav>
       </header>
 
       {/* Main Content Area: Split 2 Sections (Top: Active Queue, Bottom: Completed Audit Log) */}
-      <main className="flex-1 min-h-0 overflow-y-auto p-6 max-w-7xl w-full mx-auto space-y-6">
+      <main id="history-main" className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto w-full max-w-[1440px] space-y-6 unslop-enter">
         {/* Metric Cards Banner */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {/* Active Queue Count */}
-          <div className="rounded-3xl border border-[#F9CCAC] bg-[#FEF5EE] p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-bold text-[#b34f14] uppercase tracking-wider">
+          <div className="rounded-2xl border border-stone-200 border-l-[3px] border-l-[#ed7a32] bg-white p-5 shadow-card">
+            <div className="flex items-center justify-between text-xs font-medium text-stone-600">
               <span>Sedang Diproses</span>
-              <span className="flex h-2.5 w-2.5 rounded-full bg-[#ed7a32] animate-pulse" />
+              <span className="h-2 w-2 rounded-full bg-[#ed7a32]" />
             </div>
-            <div className="mt-2 text-2xl font-black text-[#141414]">
-              {stats.activeCount} <span className="text-sm font-semibold">Pesanan</span>
+            <div className="mt-2 font-mono text-2xl font-semibold text-stone-900 tabular-nums">
+              {stats.activeCount} <span className="font-sans text-sm font-normal text-stone-500">Pesanan</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-[#8f3f12] font-medium">
+            <div className="mt-1 text-xs text-stone-500">
               Menunggu diserahkan ke customer
             </div>
           </div>
 
           {/* Selesai Hari Ini */}
-          <div className="rounded-3xl border border-[#B5D4B8] bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-bold text-[#0d4715] uppercase tracking-wider">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-card">
+            <div className="flex items-center justify-between text-xs font-medium text-stone-600">
               <span>Selesai Diserahkan</span>
-              <span>✓</span>
+              <CheckIcon className="h-4 w-4 text-[#0d4715]" />
             </div>
-            <div className="mt-2 text-2xl font-black text-[#0d4715]">
-              {stats.completedCount} <span className="text-sm font-semibold">Pesanan</span>
+            <div className="mt-2 font-mono text-2xl font-semibold text-[#0d4715] tabular-nums">
+              {stats.completedCount} <span className="font-sans text-sm font-normal text-stone-500">Pesanan</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-[#1D6B29] font-medium">
+            <div className="mt-1 text-xs text-stone-500">
               Tercatat di log audit utama
             </div>
           </div>
 
           {/* Rata-rata Durasi Selesai (Lead Time) */}
-          <div className="rounded-3xl border border-[#DFCFC0] bg-[#F8F4EE] p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-bold text-[#5C3D28] uppercase tracking-wider">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-card">
+            <div className="flex items-center justify-between text-xs font-medium text-stone-600">
               <span>Rata-Rata Lead Time</span>
-              <span>⏱️</span>
+              <ClockIcon className="h-4 w-4 text-stone-500" />
             </div>
-            <div className="mt-2 text-2xl font-black text-[#352216]">
+            <div className="mt-2 font-mono text-2xl font-semibold text-stone-900 tabular-nums">
               {stats.avgMinutes > 0 ? `${stats.avgMinutes} Menit` : '< 1 Menit'}
             </div>
-            <div className="mt-0.5 text-[11px] text-[#6F4E37] font-medium">
+            <div className="mt-1 text-xs text-stone-500">
               Waktu masuk s/d selesai
             </div>
           </div>
 
           {/* Total Omzet Selesai */}
-          <div className="rounded-3xl border border-[#E5DDD0] bg-white p-4 shadow-sm">
-            <div className="flex items-center justify-between text-xs font-bold text-stone-600 uppercase tracking-wider">
+          <div className="rounded-2xl border border-stone-200 bg-white p-5 shadow-card">
+            <div className="flex items-center justify-between text-xs font-medium text-stone-600">
               <span>Omzet Pesanan Selesai</span>
-              <span>💵</span>
+              <BanknoteIcon className="h-4 w-4 text-stone-500" />
             </div>
-            <div className="mt-2 text-xl font-black text-[#141414] truncate">
+            <div className="mt-2 font-mono text-xl font-semibold text-stone-900 truncate tabular-nums">
               {formatRupiah(stats.totalOmzet)}
             </div>
-            <div className="mt-0.5 text-[11px] text-stone-600 font-medium">
+            <div className="mt-1 text-xs text-stone-500">
               Status pembayaran lunas
             </div>
           </div>
@@ -459,14 +461,14 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
         {/* BAGIAN ATAS: ANTREAN PESANAN SEDANG DIPROSES (Active Kitchen/Bar Queue)   */}
         {/* ========================================================================= */}
         <section data-testid="active-processing-orders-section" className="space-y-3">
-          <div className="flex items-center justify-between">
+          <div className="flex flex-wrap items-center justify-between gap-2">
             <div className="flex items-center gap-2">
-              <span className="flex h-3 w-3 rounded-full bg-amber-500 animate-ping" />
-              <h2 className="text-sm font-black uppercase tracking-wider text-stone-900">
+              <span className="h-2.5 w-2.5 rounded-full bg-[#ed7a32]" />
+              <h2 className="text-sm font-semibold text-stone-900">
                 Antrean Pesanan Sedang Diproses ({processingOrders.length})
               </h2>
             </div>
-            <span className="text-xs text-stone-600">
+            <span className="text-xs text-stone-500">
               Klik &quot;Selesaikan Pesanan&quot; saat pesanan selesai diserahkan
             </span>
           </div>
@@ -485,10 +487,10 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                   <div
                     key={tx.id}
                     data-testid={`active-order-card-${tx.id}`}
-                    className={`flex flex-col justify-between rounded-3xl border p-5 shadow-xs transition-all bg-white ${
+                    className={`flex flex-col justify-between rounded-2xl border p-5 shadow-card transition-[border-color] duration-150 bg-white ${
                       isUrgent
-                        ? 'border-red-300 ring-2 ring-red-500/20'
-                        : 'border-stone-200 hover:border-amber-400'
+                        ? 'border-rose-300 border-l-[3px] border-l-rose-600'
+                        : 'border-stone-200 hover:border-stone-300'
                     }`}
                   >
                     <div>
@@ -496,12 +498,12 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                       <div className="flex items-start justify-between gap-2 border-b border-stone-100 pb-3">
                         <div className="min-w-0">
                           <div className="flex flex-wrap items-center gap-1.5">
-                            <div className="text-lg font-black text-stone-900 leading-tight truncate">
+                            <div className="text-lg font-semibold text-stone-900 leading-tight truncate">
                               {tx.customer_name_snapshot || 'Pelanggan'}
                             </div>
                             {tx.customer_membership_snapshot && (
                               <span
-                                className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                                className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                                   tx.customer_membership_snapshot === 'KOMPENI'
                                     ? 'bg-coffee-100 text-coffee-800'
                                     : 'bg-amber-100 text-amber-800'
@@ -530,13 +532,14 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
 
                         <div className="shrink-0 text-right">
                           <span
-                            className={`inline-block rounded-full px-2.5 py-1 text-[10px] font-bold ${
+                            className={`inline-flex items-center gap-1 rounded-md px-2.5 py-1 text-xs font-medium ${
                               isUrgent
-                                ? 'bg-red-100 text-red-800 border border-red-200 font-mono animate-pulse'
-                                : 'bg-amber-100 text-amber-900 border border-amber-200'
+                                ? 'bg-rose-50 text-rose-800 border border-rose-200 font-mono'
+                                : 'bg-amber-50 text-amber-900 border border-amber-200 font-mono'
                             }`}
                           >
-                            ⏳ {elapsedMinutes < 1 ? '< 1 mnt' : `${elapsedMinutes} mnt lalu`}
+                            <HourglassIcon className="h-3 w-3 shrink-0" />
+                            <span>{elapsedMinutes < 1 ? '< 1 mnt' : `${elapsedMinutes} mnt lalu`}</span>
                           </span>
                           <div className="mt-1 font-mono text-[10px] text-stone-500">
                             Kasir: {tx.cashier_name}
@@ -553,12 +556,12 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                           {tx.items_summary ? (
                             tx.items_summary.split(' • ').map((itemText, idx) => (
                               <div key={idx} className="flex items-start gap-2">
-                                <span className="text-amber-600 font-black">•</span>
+                                <span className="text-amber-600 font-semibold">•</span>
                                 <span>{itemText.replace(/^(\d+)\.0x\s+/, '$1x ')}</span>
                               </div>
                             ))
                           ) : (
-                            <div className="text-stone-400 italic text-sm">{tx.items_count} item</div>
+                            <div className="text-stone-400 text-sm">{tx.items_count} item</div>
                           )}
                         </div>
                       </div>
@@ -570,7 +573,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                         <div className="text-[10px] text-stone-600 font-medium">
                           {tx.payment_method}
                         </div>
-                        <div className="text-sm font-black text-stone-900">
+                        <div className="text-sm font-semibold text-stone-900">
                           {formatRupiah(tx.total_amount)}
                         </div>
                       </div>
@@ -580,9 +583,16 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                         data-testid={`btn-complete-order-${tx.id}`}
                         disabled={completingId === tx.id}
                         onClick={() => handleCompleteOrder(tx)}
-                        className="flex items-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-95 transition-all disabled:opacity-50"
+                        className="flex items-center gap-1.5 rounded-2xl bg-emerald-600 px-4 py-2.5 text-xs font-bold text-white shadow-xs hover:bg-emerald-700 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop disabled:opacity-50"
                       >
-                        <span>{completingId === tx.id ? 'Memproses...' : '✓ Selesaikan Pesanan'}</span>
+                        {completingId === tx.id ? (
+                          <span>Memproses...</span>
+                        ) : (
+                          <>
+                            <CheckIcon className="h-3.5 w-3.5 shrink-0" />
+                            <span>Selesaikan Pesanan</span>
+                          </>
+                        )}
                       </button>
                     </div>
                   </div>
@@ -595,13 +605,13 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
         {/* ========================================================================= */}
         {/* BAGIAN BAWAH: LOG AUDIT RIWAYAT TRANSAKSI UTAMA (Main Completed Audit Log)*/}
         {/* ========================================================================= */}
-        <section data-testid="main-completed-audit-log-section" className="space-y-3 pt-4">
+        <section data-testid="main-completed-audit-log-section" className="space-y-3 pt-2">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="text-sm font-black uppercase tracking-wider text-stone-900">
+              <h2 className="text-sm font-semibold text-stone-900">
                 Log Riwayat Transaksi Utama (Audit Harian &amp; Bulanan)
               </h2>
-              <span className="text-xs text-stone-600">
+              <span className="text-xs text-stone-500">
                 Struk masuk ke log ini setelah diselesaikan, lengkap dengan durasi penyelesaian
               </span>
             </div>
@@ -609,12 +619,12 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             {/* Filters Bar */}
             <div className="flex flex-wrap items-center gap-2 text-xs">
               {/* Date Filters */}
-              <div className="flex rounded-xl bg-stone-200/80 p-0.5 border border-stone-300 font-bold">
+              <div className="flex rounded-lg bg-stone-200/70 p-0.5 border border-stone-200 font-medium">
                 <button
                   type="button"
                   data-testid="filter-date-today"
                   onClick={() => setDateFilter('TODAY')}
-                  className={`rounded-lg px-2.5 py-1 transition-all ${
+                  className={`h-7 rounded-md px-2.5 transition-[background-color,color] duration-150 ease-unslop ${
                     dateFilter === 'TODAY' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
                   }`}
                 >
@@ -624,7 +634,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                   type="button"
                   data-testid="filter-date-7days"
                   onClick={() => setDateFilter('7DAYS')}
-                  className={`rounded-lg px-2.5 py-1 transition-all ${
+                  className={`h-7 rounded-md px-2.5 transition-[background-color,color] duration-150 ease-unslop ${
                     dateFilter === '7DAYS' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
                   }`}
                 >
@@ -634,7 +644,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                   type="button"
                   data-testid="filter-date-month"
                   onClick={() => setDateFilter('THIS_MONTH')}
-                  className={`rounded-lg px-2.5 py-1 transition-all ${
+                  className={`h-7 rounded-md px-2.5 transition-[background-color,color] duration-150 ease-unslop ${
                     dateFilter === 'THIS_MONTH' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
                   }`}
                 >
@@ -644,7 +654,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                   type="button"
                   data-testid="filter-date-all"
                   onClick={() => setDateFilter('ALL')}
-                  className={`rounded-lg px-2.5 py-1 transition-all ${
+                  className={`h-7 rounded-md px-2.5 transition-[background-color,color] duration-150 ease-unslop ${
                     dateFilter === 'ALL' ? 'bg-white text-stone-900 shadow-xs' : 'text-stone-600'
                   }`}
                 >
@@ -656,7 +666,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
               <select
                 value={statusFilter}
                 onChange={(e) => setStatusFilter(e.target.value as StatusFilterType)}
-                className="rounded-xl border border-stone-300 bg-white px-2.5 py-1 font-medium text-stone-900 focus:outline-none"
+                className="h-8 rounded-lg border border-stone-300 bg-white px-2.5 font-medium text-stone-900"
               >
                 <option value="ALL">Semua Status (Lengkap)</option>
                 <option value="PROCESSING">Sedang Diproses Saja</option>
@@ -667,33 +677,35 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
               {/* Search query */}
               <input
                 type="text"
-                placeholder="Cari invoice / pelanggan..."
+                placeholder="Cari invoice atau pelanggan"
                 value={searchQuery}
                 onChange={(e) => setSearchQuery(e.target.value)}
-                className="rounded-xl border border-stone-300 bg-white px-3 py-1 font-medium text-stone-900 placeholder-stone-400 focus:outline-none w-44"
+                className="h-8 rounded-lg border border-stone-300 bg-white px-3 text-stone-900 placeholder:text-stone-400 w-44"
               />
             </div>
           </div>
 
           {/* Audit Log Table */}
-          <div className="rounded-3xl border border-stone-200 bg-white shadow-xs overflow-hidden">
+          <div className="rounded-2xl border border-stone-200 bg-white shadow-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
-                  <tr className="border-b border-stone-200 bg-stone-50 font-bold text-stone-600 uppercase tracking-wider">
-                    <th className="py-3 px-4">Invoice / Waktu Masuk</th>
-                    <th className="py-3 px-4">Pelanggan &amp; Kasir</th>
-                    <th className="py-3 px-4">Rincian Menu (Custom)</th>
-                    <th className="py-3 px-4 text-right">Total Bayar</th>
-                    <th className="py-3 px-4 text-center">Status Pesanan</th>
-                    <th className="py-3 px-4 text-center">Durasi Pemenuhan</th>
-                    <th className="py-3 px-4 text-center">Aksi Pesanan</th>
+                  <tr className="border-b border-stone-200 bg-[#FAF8F4] font-medium text-stone-600">
+                    <th className="py-3 px-4 font-medium">Invoice / Waktu Masuk</th>
+                    <th className="py-3 px-4 font-medium">Pelanggan &amp; Kasir</th>
+                    <th className="py-3 px-4 font-medium">Rincian Menu (Custom)</th>
+                    <th className="py-3 px-4 font-medium text-right">Total Bayar</th>
+                    <th className="py-3 px-4 font-medium text-center">Status Pesanan</th>
+                    <th className="py-3 px-4 font-medium text-center">Durasi Pemenuhan</th>
+                    <th className="py-3 px-4 font-medium text-center">Aksi Pesanan</th>
                   </tr>
                 </thead>
-                <tbody className="divide-y divide-stone-100">
-                  {completedAuditLog.length === 0 ? (
+                <tbody className="divide-y divide-stone-200/60">
+                  {loading && completedAuditLog.length === 0 ? (
+                    <TableSkeletonRows rows={5} columns={7} />
+                  ) : completedAuditLog.length === 0 ? (
                     <tr>
-                      <td colSpan={7} className="py-8 text-center text-stone-400">
+                      <td colSpan={7} className="py-10 text-center text-stone-500">
                         Belum ada riwayat pesanan untuk filter ini
                       </td>
                     </tr>
@@ -727,7 +739,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                               </span>
                               {tx.customer_membership_snapshot && (
                                 <span
-                                  className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                                  className={`rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                                     tx.customer_membership_snapshot === 'KOMPENI'
                                       ? 'bg-coffee-100 text-coffee-800'
                                       : 'bg-amber-100 text-amber-800'
@@ -756,7 +768,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
 
                           {/* 4. Total Amount & Payment */}
                           <td className="py-3 px-4 text-right">
-                            <div className="font-black text-stone-900">
+                            <div className="font-semibold text-stone-900">
                               {formatRupiah(tx.total_amount)}
                             </div>
                             <span className="inline-block rounded-full bg-stone-100 px-2 py-0.5 text-[9px] font-bold text-stone-600 font-mono">
@@ -768,7 +780,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                           <td className="py-3 px-4 text-center">
                             {isVoided ? (
                               <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-[11px] font-bold text-rose-700">
-                                <span>✕</span>
+                                <XIcon className="h-3.5 w-3.5 shrink-0" />
                                 <span>Dibatalkan</span>
                               </span>
                             ) : isVoidPending ? (
@@ -776,15 +788,15 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 data-testid={`status-badge-void-pending-${tx.id}`}
                                 className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-1 text-[11px] font-bold text-amber-800"
                               >
-                                <span>⏳</span>
+                                <HourglassIcon className="h-3.5 w-3.5 shrink-0" />
                                 <span>Menunggu Void</span>
                               </span>
                             ) : isProcessing ? (
                               <span
                                 data-testid={`status-badge-processing-${tx.id}`}
-                                className="inline-flex items-center gap-1.5 rounded-full bg-amber-100 border border-amber-300 px-2.5 py-1 text-[11px] font-bold text-amber-900 shadow-2xs"
+                                className="inline-flex items-center gap-1.5 rounded-md bg-amber-50 border border-amber-200 px-2.5 py-1 text-xs font-medium text-amber-900"
                               >
-                                <span className="h-2 w-2 rounded-full bg-amber-500 animate-pulse" />
+                                <span className="h-2 w-2 rounded-full bg-[#ed7a32]" />
                                 <span>Sedang Diproses</span>
                               </span>
                             ) : (
@@ -792,7 +804,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 data-testid={`status-badge-completed-${tx.id}`}
                                 className="inline-flex items-center gap-1 rounded-full bg-emerald-50 border border-emerald-200 px-2.5 py-1 text-[11px] font-bold text-emerald-800"
                               >
-                                <span>✓</span>
+                                <CheckIcon className="h-3.5 w-3.5 shrink-0" />
                                 <span>Selesai</span>
                               </span>
                             )}
@@ -801,7 +813,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                           {/* 6. Durasi Pemenuhan (Lead Time / Running Timer) */}
                           <td className="py-3 px-4 text-center">
                             {isVoided ? (
-                              <span className="text-[11px] text-stone-400 font-mono italic">—</span>
+                              <span className="text-[11px] text-stone-400 font-mono ">—</span>
                             ) : isProcessing ? (
                               (() => {
                                 const elapsedMinutes = Math.floor((Date.now() - tx.created_at) / 60000);
@@ -811,7 +823,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                     className="inline-flex items-center gap-1 rounded-full bg-stone-100 border border-stone-200 px-2.5 py-0.5 text-[10px] font-bold text-stone-700 font-mono"
                                     title="Waktu berjalan sejak pesanan masuk"
                                   >
-                                    <span>⏱️</span>
+                                    <ClockIcon className="h-3 w-3 shrink-0" />
                                     <span>{elapsedMinutes < 1 ? '< 1 mnt berjalan' : `${elapsedMinutes} mnt berjalan`}</span>
                                   </span>
                                 );
@@ -824,7 +836,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                     data-testid={`duration-completed-${tx.id}`}
                                     className="inline-flex items-center gap-1 rounded-full bg-coffee-50 border border-coffee-200 px-2.5 py-0.5 text-[10px] font-bold text-coffee-800 font-mono"
                                   >
-                                    <span>⏱️</span>
+                                    <ClockIcon className="h-3 w-3 shrink-0" />
                                     <span>{durationMinutes < 1 ? '< 1 menit' : `${durationMinutes} menit`}</span>
                                   </span>
                                 );
@@ -841,10 +853,10 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                   data-testid={`table-btn-complete-${tx.id}`}
                                   disabled={completingId === tx.id}
                                   onClick={() => handleCompleteOrder(tx)}
-                                  className="rounded-xl bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 active:scale-95 transition-all shadow-2xs disabled:opacity-50 flex items-center gap-1"
+                                  className="rounded-xl bg-emerald-600 px-2.5 py-1 text-[11px] font-bold text-white hover:bg-emerald-700 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop shadow-xs disabled:opacity-50 flex items-center gap-1"
                                   title="Klik jika pesanan sudah selesai dibuat dan diserahkan ke pelanggan"
                                 >
-                                  <span>✓</span>
+                                  <CheckIcon className="h-3.5 w-3.5 shrink-0" />
                                   <span>{completingId === tx.id ? '...' : 'Selesaikan'}</span>
                                 </button>
                               )}
@@ -853,7 +865,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 href={`/r/${tx.invoice_number}`}
                                 target="_blank"
                                 rel="noreferrer"
-                                className="rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50 transition-all shadow-2xs"
+                                className="rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop shadow-xs"
                               >
                                 Struk
                               </a>
@@ -870,7 +882,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                         expiresAt: tx.void_expires_at ?? Date.now() + 300_000,
                                       })
                                     }
-                                    className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 transition-all"
+                                    className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
                                   >
                                     Cek / OTP
                                   </button>
@@ -886,7 +898,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 <button
                                   type="button"
                                   onClick={() => setSelectedTxForVoid(tx)}
-                                  className="rounded-xl border border-rose-200 bg-rose-50/50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition-all"
+                                  className="rounded-xl border border-rose-200 bg-rose-50/50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
                                 >
                                   Void
                                 </button>
@@ -902,6 +914,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             </div>
           </div>
         </section>
+        </div>
       </main>
     </div>
   );

@@ -1,5 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { formatRupiah } from '../../utils/format';
+import { XIcon } from '../common/Icons';
 
 export interface CustomMenuModalProps {
   isOpen: boolean;
@@ -111,7 +112,7 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
     >
       <form onSubmit={handleSubmit} noValidate className="flex flex-col">
         <div className="flex items-center justify-between border-b border-[#0a3810] bg-[#0d4715] px-5 py-4 text-white">
-          <h2 id={titleId} className="text-base font-extrabold text-white">
+          <h2 id={titleId} className="text-base font-semibold text-white">
             Tambah Menu Custom
           </h2>
           <button
@@ -120,7 +121,7 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
             aria-label="Tutup modal menu custom"
             className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -206,7 +207,7 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
                 >
                   −
                 </button>
-                <span className="text-sm font-extrabold tabular-nums text-stone-900">{qty}</span>
+                <span className="text-sm font-semibold tabular-nums text-stone-900">{qty}</span>
                 <button
                   type="button"
                   onClick={() => setQty((prev) => prev + 1)}
@@ -238,7 +239,7 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
         <div className="flex items-center justify-between border-t border-[#0a3810] bg-[#0d4715] px-5 py-3.5 text-white">
           <div>
             <span className="block text-[10px] font-semibold uppercase text-white/80">Subtotal Item</span>
-            <span className="text-base font-extrabold tabular-nums text-white">
+            <span className="text-base font-semibold tabular-nums text-white">
               {formatRupiah(parsedPrice * qty)}
             </span>
           </div>
@@ -252,7 +253,7 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
             </button>
             <button
               type="submit"
-              className="min-h-[44px] rounded-xl bg-[#ed7a32] px-5 text-xs font-extrabold text-white shadow-sm hover:bg-[#d66620]"
+              className="min-h-[44px] rounded-xl bg-[#ed7a32] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[#d66620]"
             >
               Tambah ke Keranjang
             </button>

@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { posRepository } from '../../services/posRepository';
 import { computeRemainingSeconds, isAbortError } from '../../utils/async';
+import { CheckIcon, HourglassIcon } from '../common/Icons';
 
 interface WaitingVoidApprovalModalProps {
   voidRequestId: string;
@@ -232,10 +233,10 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
             data-testid="void-success-banner"
             className="rounded-xl bg-emerald-50 p-6 border border-emerald-300 text-center animate-in zoom-in-95"
           >
-            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white font-bold text-xl mb-3">
-              ✓
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-emerald-600 text-white mb-3">
+              <CheckIcon className="h-6 w-6" />
             </div>
-            <h3 className="text-sm font-black text-emerald-900">
+            <h3 className="text-sm font-semibold text-emerald-900">
               {statusMessage}
             </h3>
             <p className="mt-1 text-xs text-emerald-700">
@@ -250,7 +251,7 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
                 <span className="text-[11px] font-bold text-amber-700 uppercase tracking-wider">
                   Menunggu Persetujuan Owner
                 </span>
-                <h2 className="text-base font-black text-stone-900 font-mono">
+                <h2 className="text-base font-semibold text-stone-900 font-mono">
                   {invoiceNumber}
                 </h2>
               </div>
@@ -268,8 +269,8 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
             {/* Spinner / Expired Indicator and Instructions */}
             <div className="my-5 flex flex-col items-center justify-center">
               {isExpired ? (
-                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-800 font-bold text-lg mb-3">
-                  ⌛
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-800 mb-3">
+                  <HourglassIcon className="h-5 w-5" />
                 </div>
               ) : (
                 <div className="h-10 w-10 animate-spin rounded-full border-4 border-amber-500 border-t-transparent mb-3" />
@@ -324,7 +325,7 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
                     type="submit"
                     data-testid="verify-otp-button"
                     disabled={isVerifyingOtp || otpCode.length !== 6}
-                    className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-stone-800 active:scale-95 transition-all disabled:opacity-40"
+                    className="rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-stone-800 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop disabled:opacity-40"
                   >
                     {isVerifyingOtp ? '...' : 'Verifikasi'}
                   </button>
@@ -348,7 +349,7 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
                   type="button"
                   data-testid="retry-void-button"
                   onClick={onRetryVoid}
-                  className="w-full rounded-xl bg-rose-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700 active:scale-95 transition-all"
+                  className="w-full rounded-xl bg-rose-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
                 >
                   Ajukan Void Ulang
                 </button>

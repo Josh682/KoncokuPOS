@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useRef } from 'react';
 import type { VoidApproveInfoResponse } from '@koncoku/shared';
 import { posRepository } from '../services/posRepository';
+import { CheckIcon } from '../components/common/Icons';
 import {
   computeRemainingSeconds,
   isAbortError,
@@ -134,11 +135,12 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
     return (
       <div
         data-testid="void-approve-loading"
-        className="flex min-h-screen items-center justify-center bg-stone-900 p-4 font-sans text-stone-100"
+        className="flex min-h-[100dvh] items-center justify-center bg-[#12110F] p-4 font-sans text-stone-100"
       >
-        <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-white border-t-transparent" />
-          <p className="text-xs font-semibold text-stone-300">Memeriksa Tautan Persetujuan...</p>
+        <div className="w-full max-w-sm rounded-2xl border border-stone-800 bg-[#1C1A18] p-6 space-y-4">
+          <div className="h-5 w-1/2 mx-auto rounded bg-stone-800" />
+          <div className="h-20 w-full rounded-xl bg-stone-800/80" />
+          <p className="text-center text-xs font-medium text-stone-400">Memeriksa Tautan Persetujuan...</p>
         </div>
       </div>
     );
@@ -148,13 +150,13 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
     return (
       <div
         data-testid="void-approve-error"
-        className="flex min-h-screen items-center justify-center bg-stone-900 p-4 font-sans text-stone-100"
+        className="flex min-h-[100dvh] items-center justify-center bg-[#12110F] p-4 font-sans text-stone-100"
       >
-        <div className="w-full max-w-sm rounded-3xl bg-stone-800 p-6 text-center shadow-2xl border border-stone-700">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-900/60 text-red-300 font-bold text-lg mb-3">
+        <div className="w-full max-w-sm rounded-2xl bg-[#1C1A18] p-6 text-center shadow-float border border-stone-800">
+          <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-full bg-rose-950 text-rose-300 font-semibold text-base mb-3 border border-rose-800">
             !
           </div>
-          <h2 className="text-base font-bold text-white">Tautan Tidak Valid</h2>
+          <h2 className="text-base font-semibold text-white">Tautan Tidak Valid</h2>
           <p className="mt-1 text-xs text-stone-300">{error}</p>
         </div>
       </div>
@@ -164,15 +166,15 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
   return (
     <div
       data-testid="owner-void-approve-container"
-      className="flex min-h-screen items-center justify-center bg-stone-900 p-4 font-sans text-stone-100"
+      className="flex min-h-[100dvh] items-center justify-center bg-stone-900 p-4 font-sans text-stone-100"
     >
-      <div className="w-full max-w-[420px] rounded-3xl bg-stone-800 p-6 shadow-2xl border border-stone-700">
+      <div className="w-full max-w-[420px] rounded-2xl bg-stone-800 p-6 shadow-2xl border border-stone-700">
         {/* Header */}
         <div className="border-b border-stone-700 pb-4 text-center">
           <div className="mx-auto inline-flex rounded-2xl bg-stone-50 px-4 py-2 shadow-sm">
             <BrandLogo className="h-8 w-auto object-contain" />
           </div>
-          <h1 className="mt-3 text-base font-black tracking-tight text-white uppercase">
+          <h1 className="mt-3 text-base font-semibold tracking-tight text-white uppercase">
             Otorisasi Pembatalan (Void)
           </h1>
           <p className="text-xs text-stone-300">
@@ -186,8 +188,8 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
             data-testid="void-approved-banner"
             className="my-6 rounded-2xl bg-emerald-950/80 p-5 text-center border border-emerald-600/60"
           >
-            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-emerald-600 text-white text-lg font-bold mb-2">
-              ✓
+            <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-emerald-600 text-white mb-2">
+              <CheckIcon className="h-5 w-5" />
             </div>
             <h3 className="text-sm font-bold text-emerald-300">
               Transaksi Berhasil Dibatalkan
@@ -241,7 +243,7 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
                 <span className="font-semibold text-white">{info?.payment_method}</span>
               </div>
 
-              <div className="flex justify-between border-t border-stone-700/60 pt-2 text-sm font-black">
+              <div className="flex justify-between border-t border-stone-700/60 pt-2 text-sm font-semibold">
                 <span className="text-stone-200">Total Nominal</span>
                 <span className="text-emerald-400">
                   {formatRupiah(info?.total_amount || 0)}
@@ -253,7 +255,7 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
                 <span className="text-[11px] font-bold uppercase tracking-wider text-stone-300">
                   Alasan Kasir:
                 </span>
-                <p className="mt-0.5 rounded-lg bg-stone-950 p-2 text-xs italic text-amber-200">
+                <p className="mt-0.5 rounded-lg bg-stone-950 p-2 text-xs text-amber-200">
                   "{info?.reason}"
                 </p>
               </div>
@@ -291,7 +293,7 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
                 data-testid="one-click-approve-button"
                 disabled={isSubmitting || isExpired}
                 onClick={handleApprove}
-                className="w-full rounded-2xl bg-red-600 py-3.5 text-sm font-black uppercase tracking-wider text-white shadow-xl hover:bg-red-500 active:scale-[0.98] transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+                className="w-full rounded-2xl bg-red-600 py-3.5 text-sm font-semibold uppercase tracking-wider text-white shadow-xl hover:bg-red-500 active:scale-[0.98] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
               >
                 {isSubmitting ? (
                   <>

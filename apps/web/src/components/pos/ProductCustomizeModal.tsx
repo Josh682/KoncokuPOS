@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback } from 'react';
+import { XIcon } from '../common/Icons';
 import {
   resolveBestProductDiscount,
   type LocalDiscount,
@@ -152,7 +153,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
       data-testid="product-customize-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-xs select-none"
     >
-      <div className="w-full max-w-lg rounded-3xl border border-stone-200 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
+      <div className="w-full max-w-lg rounded-2xl border border-stone-200 bg-white shadow-2xl overflow-hidden flex flex-col max-h-[90vh]">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-100 p-4 bg-stone-50/70 flex-shrink-0">
           <div className="flex items-center gap-3">
@@ -164,14 +165,14 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                   className="h-full w-full object-cover"
                 />
               ) : (
-                <span className="text-base font-black text-amber-800">{initials}</span>
+                <span className="text-base font-semibold text-amber-800">{initials}</span>
               )}
             </div>
             <div>
               <div className="text-[10px] font-bold uppercase tracking-wider text-amber-700">
                 {product.category.replace(/_/g, ' ')}
               </div>
-              <h2 className="text-base font-black text-stone-900 leading-snug">
+              <h2 className="text-base font-semibold text-stone-900 leading-snug">
                 {product.name}
               </h2>
               {hasDiscount ? (
@@ -179,7 +180,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                   <span className="text-stone-400 line-through tabular-nums">
                     {formatRupiah(product.sell_price)}
                   </span>
-                  <span className="font-extrabold text-rose-700 tabular-nums">
+                  <span className="font-semibold text-rose-700 tabular-nums">
                     {formatRupiah(effectiveUnitPrice)}
                   </span>
                 </div>
@@ -198,7 +199,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
             className="flex h-8 w-8 items-center justify-center rounded-full text-stone-400 hover:bg-stone-200 hover:text-stone-700 transition-colors"
             title="Tutup"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -217,7 +218,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     type="button"
                     data-testid="btn-temp-hot"
                     onClick={() => setTemperature('HOT')}
-                    className={`flex items-center justify-center rounded-2xl py-3 px-4 font-bold text-sm transition-all border ${
+                    className={`flex items-center justify-center rounded-2xl py-3 px-4 font-bold text-sm transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       temperature === 'HOT'
                         ? 'bg-amber-50 border-amber-500 text-amber-900 shadow-xs ring-2 ring-amber-500/20'
                         : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
@@ -230,7 +231,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     type="button"
                     data-testid="btn-temp-ice"
                     onClick={() => setTemperature('ICE')}
-                    className={`flex items-center justify-center rounded-2xl py-3 px-4 font-bold text-sm transition-all border ${
+                    className={`flex items-center justify-center rounded-2xl py-3 px-4 font-bold text-sm transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       temperature === 'ICE'
                         ? 'bg-[#F8F4EE] border-[#5C3D28] text-[#352216] shadow-xs ring-2 ring-[#5C3D28]/20'
                         : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
@@ -256,7 +257,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     type="button"
                     data-testid="btn-sugar-no"
                     onClick={() => setSugarLevel('NO')}
-                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
+                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       sugarLevel === 'NO'
                         ? 'bg-stone-900 border-stone-900 text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -268,7 +269,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     type="button"
                     data-testid="btn-sugar-low"
                     onClick={() => setSugarLevel('LOW')}
-                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
+                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       sugarLevel === 'LOW'
                         ? 'bg-stone-900 border-stone-900 text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -280,7 +281,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     type="button"
                     data-testid="btn-sugar-normal"
                     onClick={() => setSugarLevel('NORMAL')}
-                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
+                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       sugarLevel === 'NORMAL'
                         ? 'bg-stone-900 border-stone-900 text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -298,7 +299,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     3. Tingkat Es
                   </label>
                   {temperature === 'HOT' ? (
-                    <span className="text-[10px] text-stone-400 italic font-medium">
+                    <span className="text-[10px] text-stone-400 font-medium">
                       Khusus minuman dingin
                     </span>
                   ) : (
@@ -313,7 +314,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     disabled={temperature === 'HOT'}
                     data-testid="btn-ice-no"
                     onClick={() => setIceLevel('NO')}
-                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
+                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       iceLevel === 'NO' && temperature === 'ICE'
                         ? 'bg-[#5C3D28] border-[#5C3D28] text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -326,7 +327,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     disabled={temperature === 'HOT'}
                     data-testid="btn-ice-low"
                     onClick={() => setIceLevel('LOW')}
-                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
+                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       iceLevel === 'LOW' && temperature === 'ICE'
                         ? 'bg-[#5C3D28] border-[#5C3D28] text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -339,7 +340,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     disabled={temperature === 'HOT'}
                     data-testid="btn-ice-normal"
                     onClick={() => setIceLevel('NORMAL')}
-                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
+                    className={`rounded-xl py-2 px-3 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop border ${
                       iceLevel === 'NORMAL' && temperature === 'ICE'
                         ? 'bg-[#5C3D28] border-[#5C3D28] text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
@@ -393,7 +394,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
               </button>
               <span
                 data-testid="modal-qty-value"
-                className="w-8 text-center text-sm font-black text-stone-900 font-mono"
+                className="w-8 text-center text-sm font-semibold text-stone-900 font-mono"
               >
                 {qty}
               </span>
@@ -419,7 +420,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                 {formatRupiah(grossSubtotal)}
               </span>
             )}
-            <span className={`text-lg font-black tabular-nums ${hasDiscount ? 'text-rose-700' : 'text-stone-900'}`}>
+            <span className={`text-lg font-semibold tabular-nums ${hasDiscount ? 'text-rose-700' : 'text-stone-900'}`}>
               {formatRupiah(subtotal)}
             </span>
           </div>
@@ -428,7 +429,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
             <button
               type="button"
               onClick={onClose}
-              className="rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-100 transition-all"
+              className="rounded-xl border border-stone-300 bg-white px-4 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-100 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
             >
               Batal
             </button>
@@ -436,7 +437,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
               type="button"
               data-testid="modal-submit-button"
               onClick={() => handleSubmit()}
-              className="rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-stone-800 transition-all active:scale-95 flex items-center gap-2"
+              className="rounded-xl bg-stone-900 px-5 py-2.5 text-xs font-bold text-white shadow-sm hover:bg-stone-800 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop active:scale-95 flex items-center gap-2"
             >
               <span>{editingItem ? 'Simpan Perubahan' : 'Tambah ke Keranjang'}</span>
               <span className="font-mono text-[10px] opacity-70 border border-white/20 rounded px-1">↵</span>

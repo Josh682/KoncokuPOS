@@ -2,6 +2,7 @@ import React, { useState } from 'react';
 import type { TransactionListItem } from '@koncoku/shared';
 import { posRepository } from '../../services/posRepository';
 import { formatRupiah } from '../../utils/format';
+import { AlertTriangleIcon, XIcon } from '../common/Icons';
 
 interface RequestVoidModalProps {
   transaction: TransactionListItem | null;
@@ -66,10 +67,10 @@ export const RequestVoidModal: React.FC<RequestVoidModalProps> = ({
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div className="flex items-center gap-2">
-            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-100 text-xs font-bold text-red-600">
-              ⚠️
+            <span className="flex h-7 w-7 items-center justify-center rounded-lg bg-red-100 text-red-600">
+              <AlertTriangleIcon className="h-4 w-4" />
             </span>
-            <h2 className="text-sm font-black uppercase text-stone-900 tracking-tight">
+            <h2 className="text-sm font-semibold uppercase text-stone-900 tracking-tight">
               Ajukan Pembatalan (Void)
             </h2>
           </div>
@@ -80,9 +81,7 @@ export const RequestVoidModal: React.FC<RequestVoidModalProps> = ({
             onClick={onClose}
             className="rounded-lg p-1 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
           >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-            </svg>
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -167,7 +166,7 @@ export const RequestVoidModal: React.FC<RequestVoidModalProps> = ({
               type="submit"
               data-testid="submit-request-void-button"
               disabled={isSubmitting}
-              className="flex-1 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-md hover:bg-red-700 active:scale-[0.99] transition-all disabled:opacity-40 flex items-center justify-center gap-1.5"
+              className="flex-1 rounded-xl bg-red-600 py-2.5 text-xs font-bold text-white shadow-md hover:bg-red-700 active:scale-[0.99] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop disabled:opacity-40 flex items-center justify-center gap-1.5"
             >
               {isSubmitting ? (
                 <>

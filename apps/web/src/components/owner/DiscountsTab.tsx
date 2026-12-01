@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
+import { PlusIcon, XIcon } from '../common/Icons';
+import { TableSkeletonRows } from '../common/Skeleton';
 import {
   AdminDiscountSchema,
   fromWibDatetimeLocal,
@@ -128,11 +130,11 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
       {...dialogProps}
       aria-labelledby={titleId}
       data-testid="discount-form-dialog"
-      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-3xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:flex-col max-h-[90dvh] overflow-hidden"
+      className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-2xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:flex-col max-h-[90dvh] overflow-hidden"
     >
       <div className="flex max-h-[90dvh] flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-[#0a3810] bg-[#0d4715] px-6 py-4 text-white">
-          <h2 id={titleId} className="text-base font-black text-white">
+          <h2 id={titleId} className="text-base font-semibold text-white">
             {editingDiscount ? 'Edit Aturan Diskon / Promosi' : 'Tambah Diskon / Promosi Baru'}
           </h2>
           <button
@@ -142,7 +144,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
             aria-label="Tutup modal diskon"
             className="rounded-xl border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/20"
           >
-            ✕
+            <XIcon className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -447,15 +449,15 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
   const now = Date.now();
 
   return (
-    <div className="space-y-6" data-testid="owner-discounts-section">
-      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+    <div className="space-y-6 unslop-enter" data-testid="owner-discounts-section">
+      <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-card">
         <div>
-          <h2 id={tableTitleId} className="text-sm font-black text-stone-900 uppercase tracking-wider">
+          <h2 id={tableTitleId} className="text-sm font-semibold text-stone-900">
             Manajemen Diskon &amp; Promosi
           </h2>
-          <p className="mt-0.5 text-xs text-stone-600">
-            Atur promo harga coret per menu (`PRODUCT`) dan potongan checkout per keranjang (`CART`).
-            Jika terstack, diskon menu dihitung lebih dulu.
+          <p className="mt-0.5 max-w-[65ch] text-xs text-stone-600">
+            Atur promo harga coret per menu dan potongan checkout per keranjang. Jika bertumpuk,
+            diskon menu dihitung lebih dulu.
           </p>
         </div>
 
@@ -463,9 +465,9 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
           type="button"
           data-testid="add-discount-button"
           onClick={handleOpenCreate}
-          className="flex items-center gap-1.5 rounded-xl bg-amber-600 px-4 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 active:scale-95 transition-all"
+          className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0d4715] px-3.5 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
         >
-          <span>＋</span>
+          <PlusIcon className="h-4 w-4 shrink-0" />
           <span>Tambah Promo Baru</span>
         </button>
       </div>
@@ -473,7 +475,7 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
       {statusNotice && (
         <div
           role="status"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-[#0d4715]"
         >
           {statusNotice}
         </div>
@@ -482,40 +484,36 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
       {actionError && (
         <div
           role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-700"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
         >
           {actionError}
         </div>
       )}
 
-      <div className="rounded-3xl border border-stone-200 bg-white shadow-sm overflow-hidden">
+      <div className="rounded-2xl border border-stone-200 bg-white shadow-card overflow-hidden">
         <div
           tabIndex={0}
           role="region"
           aria-labelledby={tableTitleId}
-          className="overflow-x-auto overflow-y-auto max-h-[calc(100vh-280px)] min-h-[260px]"
+          className="overflow-x-auto overflow-y-auto max-h-[calc(100dvh-260px)] min-h-[260px]"
         >
           <table className="w-full min-w-[780px] border-collapse text-left text-xs">
-            <thead className="sticky top-0 z-10 bg-stone-50 border-b border-stone-200">
-              <tr className="font-bold text-stone-600 uppercase tracking-wider">
-                <th scope="col" className="py-3.5 px-4 bg-stone-50">Nama Promo</th>
-                <th scope="col" className="py-3.5 px-4 bg-stone-50">Cakupan &amp; Target</th>
-                <th scope="col" className="py-3.5 px-4 bg-stone-50 text-right">Potongan</th>
-                <th scope="col" className="py-3.5 px-4 bg-stone-50">Periode Aktif (WIB)</th>
-                <th scope="col" className="py-3.5 px-4 bg-stone-50 text-center">Status</th>
-                <th scope="col" className="py-3.5 px-4 bg-stone-50 text-center">Aksi</th>
+            <thead className="sticky top-0 z-10 bg-[#FAF8F4] border-b border-stone-200">
+              <tr className="font-medium text-stone-600">
+                <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4]">Nama Promo</th>
+                <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4]">Cakupan &amp; Target</th>
+                <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4] text-right">Potongan</th>
+                <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4]">Periode Aktif (WIB)</th>
+                <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4] text-center">Status</th>
+                <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4] text-center">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-stone-100">
-              {isLoading ? (
-                <tr>
-                  <td colSpan={6} className="py-10 text-center text-stone-500">
-                    Memuat daftar promosi...
-                  </td>
-                </tr>
+            <tbody className="divide-y divide-stone-200/60">
+              {isLoading && discounts.length === 0 ? (
+                <TableSkeletonRows rows={4} columns={6} />
               ) : discounts.length === 0 ? (
                 <tr>
-                  <td colSpan={6} className="py-10 text-center text-stone-500">
+                  <td colSpan={6} className="py-12 text-center text-stone-500">
                     Belum ada aturan diskon. Klik &ldquo;Tambah Promo Baru&rdquo; untuk membuat promo.
                   </td>
                 </tr>
@@ -550,7 +548,7 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
                           </div>
                         )}
                       </td>
-                      <td className="py-3 px-4 text-right font-mono font-black text-stone-900">
+                      <td className="py-3 px-4 text-right font-mono font-semibold text-stone-900">
                         {d.discount_type === 'PERCENTAGE'
                           ? `${d.discount_value}%`
                           : formatRupiah(d.discount_value)}

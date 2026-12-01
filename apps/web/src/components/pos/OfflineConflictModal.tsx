@@ -101,7 +101,7 @@ export const OfflineConflictModal: React.FC<OfflineConflictModalProps> = ({
       <div className="w-full max-w-lg rounded-2xl border border-stone-200 bg-white p-5 shadow-2xl my-auto">
         <div className="flex items-start justify-between gap-3 border-b border-stone-100 pb-3">
           <div>
-            <h2 className="text-base font-black text-stone-900">Antrean Gagal Sinkronisasi</h2>
+            <h2 className="text-base font-semibold text-stone-900">Antrean Gagal Sinkronisasi</h2>
             <p className="mt-0.5 text-xs text-stone-600">
               Transaksi offline di bawah ini ditolak server. Coba sinkron ulang setelah stok/promo diperbaiki, atau hapus dari antrean lokal.
             </p>
@@ -142,7 +142,7 @@ export const OfflineConflictModal: React.FC<OfflineConflictModalProps> = ({
                 >
                   <div className="flex items-center justify-between gap-2">
                     <div>
-                      <div className="font-mono text-xs font-black text-stone-900">
+                      <div className="font-mono text-xs font-semibold text-stone-900">
                         {invoiceCode}
                       </div>
                       <div className="text-[11px] text-stone-600">

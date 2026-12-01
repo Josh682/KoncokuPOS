@@ -3,6 +3,7 @@ import type { LocalProduct, TransactionListItem, ItemCustomization } from '@konc
 import { posRepository, type ProductFilterCategory } from '../services/posRepository';
 import { useAuthStore } from '../stores/authStore';
 import { useCartStore, type CartItem } from '../stores/cartStore';
+import { AlertTriangleIcon, ArrowLeftIcon, BoltIcon, LogoutIcon } from '../components/common/Icons';
 
 import { SearchBar } from '../components/pos/SearchBar';
 import { CategoryTabs } from '../components/pos/CategoryTabs';
@@ -250,7 +251,7 @@ export const PosPage: React.FC = () => {
   }, [handleSync]);
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0d4715] font-sans text-stone-900 select-none">
+    <div className="flex flex-col h-[100dvh] w-full overflow-hidden bg-[#F7F4EE] font-sans text-stone-900 select-none">
       {/* Username & Password Login Modal Overlay */}
       {!isAuthenticated && <LoginModal />}
 
@@ -351,12 +352,12 @@ export const PosPage: React.FC = () => {
         {/* ========================================================= */}
         <section
           data-testid="left-catalog-panel"
-          className="flex h-full w-full lg:w-[65%] flex-col rounded-2xl border border-stone-200 bg-white p-4 shadow-sm overflow-hidden"
+          className="flex h-full w-full lg:w-[65%] flex-col rounded-2xl border border-stone-200 bg-white p-4 shadow-card overflow-hidden"
         >
           {/* Header Bar: Brand Logo, Quick Shift Actions, History Button, Cashier Info, Logout */}
-          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3 mb-3">
+          <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-200/80 pb-3 mb-3">
             <div className="flex items-center shrink-0">
-              <BrandLogo className="h-9 w-auto object-contain" />
+              <BrandLogo className="h-8 w-auto object-contain" />
             </div>
 
             {/* Actions: Offline Queue Indicator, Quick Cashier Modals, Back-Office Owner, History, Cashier status & Logout */}
@@ -368,9 +369,9 @@ export const PosPage: React.FC = () => {
                   data-testid="offline-conflict-indicator"
                   onClick={() => setIsOfflineConflictModalOpen(true)}
                   title="Tinjau transaksi offline yang gagal sinkronisasi"
-                  className="flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100 active:scale-95 transition-all shadow-sm"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-rose-300 bg-rose-50 px-3 text-xs font-medium text-rose-800 hover:bg-rose-100 active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
                 >
-                  <span>⚠</span>
+                  <AlertTriangleIcon className="h-4 w-4 shrink-0" />
                   <span>Gagal Sync ({failedQueueCount})</span>
                 </button>
               )}
@@ -383,9 +384,9 @@ export const PosPage: React.FC = () => {
                   onClick={handleFlushOfflineQueue}
                   disabled={isFlushingQueue}
                   title="Klik untuk menyinkronkan antrean transaksi offline ke server"
-                  className="flex items-center gap-1.5 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-800 hover:bg-amber-100 active:scale-95 transition-all shadow-sm"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 text-xs font-medium text-amber-800 hover:bg-amber-100 active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
                 >
-                  <span className="inline-block animate-pulse">⚡</span>
+                  <BoltIcon className="h-4 w-4 shrink-0" />
                   <span>{isFlushingQueue ? 'Syncing...' : `Antrean Offline (${offlineQueueCount})`}</span>
                 </button>
               )}
@@ -396,10 +397,10 @@ export const PosPage: React.FC = () => {
                   type="button"
                   data-testid="back-to-owner-button"
                   onClick={() => navigateTo('/owner')}
-                  className="flex items-center gap-1.5 rounded-xl border border-coffee-300 bg-coffee-50 px-3 py-1.5 text-xs font-black text-coffee-900 hover:bg-coffee-100 active:scale-95 transition-all shadow-xs"
+                  className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-coffee-300 bg-coffee-50 px-3 text-xs font-medium text-coffee-900 hover:bg-coffee-100 active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
                   title="Kembali ke Halaman Owner (Back-Office)"
                 >
-                  <span>←</span>
+                  <ArrowLeftIcon className="h-3.5 w-3.5 shrink-0" />
                   <span>Kembali ke Halaman Owner</span>
                 </button>
               )}
@@ -409,7 +410,7 @@ export const PosPage: React.FC = () => {
                 type="button"
                 data-testid="open-expense-modal-button"
                 onClick={() => setIsExpenseModalOpen(true)}
-                className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+                className="inline-flex h-8 items-center rounded-lg border border-stone-200 bg-[#FDFBF7] px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
                 title="Catat belanja/pengeluaran mendadak shift"
               >
                 <span>Belanja Mendadak</span>
@@ -420,12 +421,12 @@ export const PosPage: React.FC = () => {
                 type="button"
                 data-testid="open-shift-stock-button"
                 onClick={() => setShiftStockModalState({ isOpen: true, filterEmpty: false })}
-                className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+                className="inline-flex h-8 items-center gap-1.5 rounded-lg border border-stone-200 bg-[#FDFBF7] px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
                 title="Atur menu kosong / stok shift saat opening atau operasional"
               >
                 <span>Stok Shift</span>
                 {outOfStockProducts.length > 0 && (
-                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-white leading-none">
+                  <span className="rounded-md bg-[#ed7a32] px-1.5 py-0.5 font-mono text-[11px] font-medium text-white leading-none tabular-nums">
                     {outOfStockProducts.length}
                   </span>
                 )}
@@ -436,7 +437,7 @@ export const PosPage: React.FC = () => {
                 type="button"
                 data-testid="open-receivables-button"
                 onClick={() => navigateTo('/piutang')}
-                className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+                className="inline-flex h-8 items-center rounded-lg border border-stone-200 bg-[#FDFBF7] px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
               >
                 <span>Piutang</span>
               </button>
@@ -446,16 +447,16 @@ export const PosPage: React.FC = () => {
                 type="button"
                 data-testid="open-history-button"
                 onClick={() => navigateTo('/history')}
-                className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+                className="inline-flex h-8 items-center rounded-lg border border-stone-200 bg-[#FDFBF7] px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
               >
                 <span>Riwayat &amp; Antrean</span>
               </button>
 
-              <div className="text-right border-l border-stone-200 pl-2.5">
-                <div className="text-xs font-bold text-stone-900">
+              <div className="border-l border-stone-200 pl-2.5 text-right">
+                <div className="text-xs font-medium text-stone-900">
                   {user?.username || user?.name || 'kasir'}
                 </div>
-                <div className="text-[10px] text-coffee-700 font-mono font-semibold">
+                <div className="font-mono text-[11px] text-stone-500">
                   {user?.role || 'CASHIER'}
                 </div>
               </div>
@@ -465,16 +466,10 @@ export const PosPage: React.FC = () => {
                 data-testid="cashier-logout-button"
                 onClick={logout}
                 title="Ganti Kasir / Keluar"
-                className="rounded-lg border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-50 hover:text-stone-900"
+                aria-label="Ganti Kasir atau Keluar"
+                className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
               >
-                <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                  <path
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    strokeWidth={2}
-                    d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1"
-                  />
-                </svg>
+                <LogoutIcon className="h-4 w-4" />
               </button>
             </div>
           </div>

@@ -1,4 +1,5 @@
 import React from 'react';
+import { XIcon } from '../common/Icons';
 import {
   type InventoryType,
   type ProductCategory,
@@ -49,19 +50,20 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
   if (!isOpen) return null;
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4 backdrop-blur-sm">
-      <div className="w-full max-w-xl rounded-3xl border border-stone-200 bg-white p-6 shadow-2xl overflow-y-auto max-h-[90vh]">
-        <div className="flex items-center justify-between pb-3 border-b border-stone-100">
-          <h2 className="text-base font-black text-stone-900">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-950/45 p-4 backdrop-blur-xs">
+      <div className="w-full max-w-xl rounded-2xl border border-stone-200 bg-white p-6 shadow-float overflow-y-auto max-h-[90dvh]">
+        <div className="flex items-center justify-between pb-3 border-b border-stone-200">
+          <h2 className="text-base font-semibold text-stone-900">
             {editingProduct ? 'Edit Detail Produk' : 'Tambah Produk Baru'}
           </h2>
           <button
             type="button"
             disabled={isSavingProduct || isUploadingImage}
             onClick={onClose}
-            className="rounded-lg p-1 text-stone-400 hover:text-stone-700 disabled:opacity-40"
+            aria-label="Tutup form produk"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 text-stone-500 hover:bg-stone-100 hover:text-stone-900 disabled:opacity-40"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -274,7 +276,7 @@ export const ProductFormModal: React.FC<ProductFormModalProps> = ({
             <button
               type="submit"
               disabled={isSavingProduct || isUploadingImage}
-              className="rounded-xl bg-amber-600 px-5 py-2 font-bold text-white shadow-sm hover:bg-amber-700 transition-all disabled:opacity-50"
+              className="rounded-xl bg-amber-600 px-5 py-2 font-bold text-white shadow-sm hover:bg-amber-700 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop disabled:opacity-50"
             >
               {isSavingProduct
                 ? 'Menyimpan...'

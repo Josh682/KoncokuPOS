@@ -176,16 +176,16 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
   return (
     <section
       data-testid="owner-inventory-expenses-subpanel"
-      className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm space-y-5 owner-panel-containment"
+      className="rounded-2xl border border-stone-200 bg-white p-5 shadow-card space-y-5 owner-panel-containment"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
-        <h2 id={headingId} className="text-sm font-black text-stone-900 uppercase tracking-wider">
+      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200/80 pb-4">
+        <h2 id={headingId} className="text-sm font-semibold text-stone-900">
           Belanja &amp; Pengeluaran Mendadak
         </h2>
 
-        <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2 text-right">
-          <div className="text-[10px] font-bold text-rose-700 uppercase">Total Periode Dipilih</div>
-          <div className="font-mono text-sm font-black text-rose-800">
+        <div className="rounded-xl border border-stone-200 bg-[#FAF8F4] px-4 py-2 text-right">
+          <div className="text-xs font-medium text-stone-500">Total Periode Dipilih</div>
+          <div className="font-mono text-sm font-semibold text-rose-700 tabular-nums">
             {formatRupiah(totalAmount)}
           </div>
         </div>
@@ -195,7 +195,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
         {/* Form Input Expense */}
         <form onSubmit={handleSubmit} className="lg:col-span-1 space-y-3 text-xs">
           <div>
-            <label htmlFor={descInputId} className="block font-bold text-stone-700 uppercase">
+            <label htmlFor={descInputId} className="block font-medium text-stone-700">
               Keterangan Belanja *
             </label>
             <input
@@ -203,23 +203,23 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
               data-testid="owner-expense-description-input"
               type="text"
               required
-              placeholder="Contoh: Beli 3 galon air mineral"
+              placeholder="Beli 3 galon air mineral"
               value={description}
               onChange={(e) => setDescription(e.target.value)}
-              className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-medium text-stone-900"
+              className="mt-1.5 block h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-xs text-stone-900 placeholder:text-stone-400"
             />
           </div>
 
           <div className="grid grid-cols-2 gap-2.5">
             <div>
-              <label htmlFor={categorySelectId} className="block font-bold text-stone-700 uppercase">
+              <label htmlFor={categorySelectId} className="block font-medium text-stone-700">
                 Kategori
               </label>
               <select
                 id={categorySelectId}
                 value={category}
                 onChange={(e) => setCategory(e.target.value as ExpenseCategory)}
-                className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-medium text-stone-900"
+                className="mt-1.5 block h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-xs font-medium text-stone-900"
               >
                 {Object.entries(EXPENSE_CAT_LABELS).map(([k, lbl]) => (
                   <option key={k} value={k}>
@@ -230,14 +230,14 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
             </div>
 
             <div>
-              <label htmlFor={paymentSelectId} className="block font-bold text-stone-700 uppercase">
+              <label htmlFor={paymentSelectId} className="block font-medium text-stone-700">
                 Sumber Kas
               </label>
               <select
                 id={paymentSelectId}
                 value={paymentMethod}
                 onChange={(e) => setPaymentMethod(e.target.value as PaymentMethod)}
-                className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-medium text-stone-900"
+                className="mt-1.5 block h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-xs font-medium text-stone-900"
               >
                 {PAYMENT_OPTIONS.map((opt) => (
                   <option key={opt.value} value={opt.value}>
@@ -249,7 +249,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
           </div>
 
           <div>
-            <label htmlFor={amountInputId} className="block font-bold text-stone-700 uppercase">
+            <label htmlFor={amountInputId} className="block font-medium text-stone-700">
               Nominal Pengeluaran *
             </label>
             <input
@@ -261,23 +261,23 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
               placeholder="25000"
               value={amountRaw}
               onChange={(e) => setAmountRaw(e.target.value.replace(/\D/g, ''))}
-              className="mt-1 block w-full rounded-xl border border-stone-300 p-2.5 font-mono text-base font-bold text-stone-900"
+              className="mt-1.5 block h-10 w-full rounded-lg border border-stone-300 bg-white px-3 font-mono text-sm font-medium text-stone-900 tabular-nums"
             />
             {parsedAmount > 0 && (
-              <span className="mt-0.5 block font-mono text-[11px] font-semibold text-stone-500">
+              <span className="mt-1 block font-mono text-xs text-stone-500 tabular-nums">
                 Terbaca: {formatRupiah(parsedAmount)}
               </span>
             )}
           </div>
 
           {formError && (
-            <div role="alert" className="rounded-xl border border-red-200 bg-red-50 p-2.5 font-semibold text-red-700">
+            <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 p-2.5 font-medium text-rose-700">
               {formError}
             </div>
           )}
 
           {formSuccess && (
-            <div role="status" className="rounded-xl border border-emerald-200 bg-emerald-50 p-2.5 font-semibold text-emerald-700">
+            <div role="status" className="rounded-lg border border-emerald-200 bg-emerald-50 p-2.5 font-medium text-[#0d4715]">
               {formSuccess}
             </div>
           )}
@@ -286,7 +286,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
             type="submit"
             data-testid="owner-submit-expense-button"
             disabled={isSubmitting}
-            className="w-full rounded-xl bg-stone-900 py-3 font-bold text-white shadow-sm hover:bg-stone-800 disabled:opacity-50"
+            className="h-10 w-full rounded-lg bg-[#0d4715] font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop disabled:opacity-50"
           >
             {isSubmitting ? 'Menyimpan...' : 'Catat Pengeluaran Owner'}
           </button>
@@ -365,7 +365,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
                       <td className="py-2.5 px-3 text-stone-600">
                         {exp.created_by_name_snapshot}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono font-black text-rose-700">
+                      <td className="py-2.5 px-3 text-right font-mono font-semibold text-rose-700">
                         {formatRupiah(exp.amount)}
                       </td>
                     </tr>

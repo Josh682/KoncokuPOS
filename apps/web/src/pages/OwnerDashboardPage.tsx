@@ -25,6 +25,21 @@ import {
 } from '../utils/format';
 import { navigateTo } from '../utils/navigation';
 import { BrandLogo } from '../components/common/BrandLogo';
+import {
+  ArrowLeftIcon,
+  ChartBarIcon,
+  ClockIcon,
+  CubeIcon,
+  GridIcon,
+  LogoutIcon,
+  MenuIcon,
+  ReceiptIcon,
+  StorefrontIcon,
+  TagIcon,
+  UserCircleIcon,
+  UsersIcon,
+  XIcon,
+} from '../components/common/Icons';
 import { LoginModal } from '../components/pos/LoginModal';
 import { CatalogImportModal } from '../components/owner/CatalogImportModal';
 import { DiscountsTab } from '../components/owner/DiscountsTab';
@@ -47,20 +62,83 @@ type AdminTab =
   | 'CASHIERS'
   | 'PROFILE';
 
+type NavGroup = 'Keuangan' | 'Operasional' | 'Tim & Akun';
+
 const OWNER_TABS: ReadonlyArray<{
   id: AdminTab;
   testId: string;
   label: string;
+  subtitle: string;
+  group: NavGroup;
+  Icon: React.FC<{ className?: string }>;
 }> = [
-  { id: 'REPORTS', testId: 'tab-reports-button', label: 'Ringkasan Laba & HPP' },
-  { id: 'RECEIVABLES', testId: 'tab-receivables-button', label: 'Piutang' },
-  { id: 'CATALOG', testId: 'tab-catalog-button', label: 'Katalog & Ketersediaan Cepat' },
-  { id: 'DISCOUNTS', testId: 'tab-discounts-button', label: 'Diskon & Promosi' },
-  { id: 'CUSTOMERS', testId: 'tab-customers-button', label: 'Database Customer' },
-  { id: 'INVENTORY', testId: 'tab-inventory-button', label: 'Restock & Stok Opname' },
-  { id: 'CASHIERS', testId: 'tab-cashiers-button', label: 'Kasir & Absensi' },
-  { id: 'PROFILE', testId: 'tab-profile-button', label: 'Profil Owner' },
+  {
+    id: 'REPORTS',
+    testId: 'tab-reports-button',
+    label: 'Ringkasan Laba & HPP',
+    subtitle: 'Omzet, HPP, pengeluaran mendadak, dan grafik tren keuangan',
+    group: 'Keuangan',
+    Icon: ChartBarIcon,
+  },
+  {
+    id: 'RECEIVABLES',
+    testId: 'tab-receivables-button',
+    label: 'Piutang',
+    subtitle: 'Pemantauan nota penjualan tempo dan pencatatan cicilan',
+    group: 'Keuangan',
+    Icon: ReceiptIcon,
+  },
+  {
+    id: 'CATALOG',
+    testId: 'tab-catalog-button',
+    label: 'Katalog & Ketersediaan Cepat',
+    subtitle: 'Kelola daftar menu, harga jual, HPP, dan status Ready/Habis',
+    group: 'Operasional',
+    Icon: GridIcon,
+  },
+  {
+    id: 'DISCOUNTS',
+    testId: 'tab-discounts-button',
+    label: 'Diskon & Promosi',
+    subtitle: 'Aturan potongan per menu dan per keranjang belanja',
+    group: 'Operasional',
+    Icon: TagIcon,
+  },
+  {
+    id: 'CUSTOMERS',
+    testId: 'tab-customers-button',
+    label: 'Database Customer',
+    subtitle: 'Riwayat belanja pelanggan Konco dan mitra B2B Kompeni',
+    group: 'Operasional',
+    Icon: UsersIcon,
+  },
+  {
+    id: 'INVENTORY',
+    testId: 'tab-inventory-button',
+    label: 'Restock & Stok Opname',
+    subtitle: 'Mutasi stok barang terhitung dan catatan belanja operasional',
+    group: 'Operasional',
+    Icon: CubeIcon,
+  },
+  {
+    id: 'CASHIERS',
+    testId: 'tab-cashiers-button',
+    label: 'Kasir & Absensi',
+    subtitle: 'Manajemen akun kasir dan rekap jam masuk serta keluar shift',
+    group: 'Tim & Akun',
+    Icon: ClockIcon,
+  },
+  {
+    id: 'PROFILE',
+    testId: 'tab-profile-button',
+    label: 'Profil Owner',
+    subtitle: 'Pengaturan identitas dan keamanan akun pemilik toko',
+    group: 'Tim & Akun',
+    Icon: UserCircleIcon,
+  },
 ];
+
+const NAV_GROUPS: readonly NavGroup[] = ['Keuangan', 'Operasional', 'Tim & Akun'];
 
 function computePresetDateRange(preset: AnalyticsPeriod, nowMs = Date.now()): {
   fromDate: string;
@@ -94,6 +172,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   const logout = useAuthStore((s) => s.logout);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('REPORTS');
+  const [isMobileNavOpen, setIsMobileNavOpen] = useState(false);
 
   // Tab 1: Unified Reports & Analytics State (7 days default matching WEEKLY)
   const [summary, setSummary] = useState<AdminReportSummary | null>(null);
@@ -448,6 +527,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
 
   const selectAdminTab = (tabId: AdminTab) => {
     setActiveTab(tabId);
+    setIsMobileNavOpen(false);
     const btn = tabButtonRefs.current[tabId];
     if (btn && typeof btn.scrollIntoView === 'function') {
       btn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
@@ -459,9 +539,9 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
     if (currentIndex === -1) return;
 
     let nextIndex: number | null = null;
-    if (e.key === 'ArrowRight') {
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       nextIndex = (currentIndex + 1) % OWNER_TABS.length;
-    } else if (e.key === 'ArrowLeft') {
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
       nextIndex = (currentIndex - 1 + OWNER_TABS.length) % OWNER_TABS.length;
     } else if (e.key === 'Home') {
       nextIndex = 0;
@@ -568,7 +648,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
       const result = await posRepository.uploadImage(compressedBlob);
       if (!isMountedRef.current) return;
       setFormData((prev) => ({ ...prev, image_url: result.url }));
-      setUploadStatus(`Unggah sukses! (${(compressedBlob.size / 1024).toFixed(1)} KB)`);
+      setUploadStatus(`Foto berhasil diunggah (${(compressedBlob.size / 1024).toFixed(1)} KB)`);
     } catch (err) {
       console.error('Compression/upload error:', err);
       if (!isMountedRef.current) return;
@@ -650,7 +730,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
       if (!isMountedRef.current) return;
 
       setAdjustSuccessMessage(
-        `Sukses! Stok akhir: ${res.stock_after} (Perubahan: ${res.qty_delta > 0 ? '+' : ''}${res.qty_delta})`
+        `Stok diperbarui. Stok akhir: ${res.stock_after} (Perubahan: ${res.qty_delta > 0 ? '+' : ''}${res.qty_delta})`
       );
       setAdjustNotes('');
       await loadProducts();
@@ -681,34 +761,35 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   if (!isOwner) {
     if (!isLoggedIn || !currentUser) {
       return (
-        <div className="min-h-screen w-screen bg-gradient-to-br from-[#0d4715] via-[#F6F1E7] to-[#2B1B12]">
+        <div className="min-h-[100dvh] w-full bg-[#F7F4EE]">
           <LoginModal initialIsAuthenticated={false} />
         </div>
       );
     }
 
     return (
-      <div className="flex min-h-screen w-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900">
-        <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-8 shadow-xl text-center">
-          <BrandLogo className="mx-auto h-12 w-auto object-contain" />
-          <p className="mt-4 text-sm font-bold text-stone-900">
+      <div className="flex min-h-[100dvh] w-full items-center justify-center bg-[#F7F4EE] p-6 font-sans text-stone-900">
+        <div className="w-full max-w-md rounded-2xl border border-stone-200 bg-[#FDFBF7] p-8 shadow-card text-center">
+          <BrandLogo className="mx-auto h-11 w-auto object-contain" />
+          <h1 className="mt-5 text-base font-semibold text-stone-900">
             Akses Khusus Owner
-          </p>
-          <p className="mt-1 text-xs text-stone-600">
+          </h1>
+          <p className="mt-1.5 text-sm text-stone-600">
             Akun kasir tidak memiliki akses ke halaman Back-Office.
           </p>
           <div className="mt-6 flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={() => navigateTo('/')}
-              className="rounded-xl bg-[#0d4715] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0a3810]"
+              className="inline-flex h-10 items-center gap-2 rounded-lg bg-[#0d4715] px-4 text-sm font-medium text-white hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
             >
-              ← Kembali ke Layar Kasir
+              <ArrowLeftIcon className="h-4 w-4 shrink-0" />
+              <span>Kembali ke Layar Kasir</span>
             </button>
             <button
               type="button"
               onClick={logout}
-              className="rounded-xl border border-stone-300 px-4 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50"
+              className="inline-flex h-10 items-center rounded-lg border border-stone-300 bg-white px-4 text-sm font-medium text-stone-700 hover:bg-stone-100 active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
             >
               Ganti Akun
             </button>
@@ -718,42 +799,118 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
     );
   }
 
+  const activeTabMeta = OWNER_TABS.find((t) => t.id === activeTab) ?? OWNER_TABS[0]!;
+
   return (
-    <div className="h-screen max-h-screen overflow-hidden bg-[#F4F0E8] font-sans text-stone-900 flex flex-col">
-      {/* Top Navbar (2-tier compact layout prevents tab clipping on 1280px–1440px laptop screens) */}
-      <header className="flex-shrink-0 z-30 border-b border-[#0a3810] bg-[#0d4715] text-white shadow-sm">
-        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-6 py-2.5">
-          <div className="flex items-center gap-3 shrink-0">
-            <BrandLogo variant="white" className="h-9 w-auto object-contain" />
-            <div className="border-l border-white/25 pl-3">
-              <div className="text-xs font-black uppercase tracking-wider text-white leading-none">
+    <div className="flex h-[100dvh] w-full overflow-hidden bg-[#F7F4EE] font-sans text-stone-900">
+      <a href="#owner-main-content" className="skip-link">
+        Lewati ke konten utama
+      </a>
+
+      {/* Mobile Sidebar Backdrop */}
+      {isMobileNavOpen && (
+        <div
+          aria-hidden="true"
+          onClick={() => setIsMobileNavOpen(false)}
+          className="fixed inset-0 z-30 bg-stone-950/35 lg:hidden"
+        />
+      )}
+
+      {/* Left Sidebar Navigation (240px fixed desktop, slide-over on < 1024px) */}
+      <aside
+        aria-label="Navigasi Back-Office"
+        className={`fixed inset-y-0 left-0 z-40 flex w-60 shrink-0 flex-col border-r border-stone-200 bg-[#FDFBF7] transition-transform duration-200 ease-unslop lg:static lg:translate-x-0 ${
+          isMobileNavOpen ? 'translate-x-0 shadow-float' : '-translate-x-full'
+        }`}
+      >
+        {/* Brand Header (56px) */}
+        <div className="flex h-14 shrink-0 items-center justify-between border-b border-stone-200 px-4">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <BrandLogo className="h-8 w-auto object-contain shrink-0" />
+            <div className="border-l border-stone-200 pl-2.5">
+              <div className="text-xs font-medium text-stone-600 leading-none">
                 Back-Office
               </div>
             </div>
           </div>
 
-          {/* User Info & Compact Cashier Action */}
-          <div className="flex items-center gap-3 shrink-0">
-            <button
-              type="button"
-              onClick={() => navigateTo('/')}
-              title="Buka Layar Kasir"
-              aria-label="Buka Layar Kasir"
-              className="whitespace-nowrap rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition-all flex items-center gap-1.5"
-            >
-              <span>Layar Kasir</span>
-            </button>
+          <button
+            type="button"
+            onClick={() => setIsMobileNavOpen(false)}
+            aria-label="Tutup menu navigasi"
+            className="flex h-8 w-8 items-center justify-center rounded-lg text-stone-500 hover:bg-stone-100 hover:text-stone-900 lg:hidden"
+          >
+            <XIcon className="h-4 w-4" />
+          </button>
+        </div>
 
+        {/* Grouped Vertical Tablist */}
+        <nav
+          role="tablist"
+          aria-label="Menu Back-Office Owner"
+          aria-orientation="vertical"
+          onKeyDown={handleTabListKeyDown}
+          className="flex-1 overflow-y-auto px-3 py-4"
+        >
+          {NAV_GROUPS.map((groupName, groupIdx) => {
+            const groupTabs = OWNER_TABS.filter((tab) => tab.group === groupName);
+            return (
+              <div key={groupName} className={groupIdx === 0 ? '' : 'mt-6'}>
+                <div className="mb-2 px-2.5 text-xs font-medium text-stone-500">
+                  {groupName}
+                </div>
+                <div className="space-y-1">
+                  {groupTabs.map((tab) => {
+                    const selected = activeTab === tab.id;
+                    const TabIcon = tab.Icon;
+                    return (
+                      <button
+                        key={tab.id}
+                        ref={(el) => {
+                          tabButtonRefs.current[tab.id] = el;
+                        }}
+                        id={`owner-tab-${tab.id.toLowerCase()}`}
+                        type="button"
+                        role="tab"
+                        aria-selected={selected}
+                        aria-controls={`owner-panel-${tab.id.toLowerCase()}`}
+                        tabIndex={selected ? 0 : -1}
+                        data-testid={tab.testId}
+                        onClick={() => selectAdminTab(tab.id)}
+                        className={`relative flex h-9 w-full items-center gap-2.5 rounded-lg px-2.5 text-left text-[13px] transition-[background-color,color] duration-150 ease-unslop ${
+                          selected
+                            ? 'bg-[#EFE9DF] font-medium text-stone-900 before:content-[""] before:absolute before:left-0 before:inset-y-1.5 before:w-0.5 before:rounded-full before:bg-[#0d4715]'
+                            : 'font-normal text-stone-600 hover:bg-stone-100 hover:text-stone-900'
+                        }`}
+                      >
+                        <TabIcon
+                          className={`h-4 w-4 shrink-0 ${
+                            selected ? 'text-[#0d4715]' : 'text-stone-500'
+                          }`}
+                        />
+                        <span className="truncate">{tab.label}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            );
+          })}
+        </nav>
+
+        {/* Sidebar Footer: Account & Logout */}
+        <div className="shrink-0 border-t border-stone-200 p-3">
+          <div className="flex items-center justify-between gap-2 rounded-lg px-2 py-1.5">
             <button
               type="button"
               onClick={() => selectAdminTab('PROFILE')}
               title="Buka Profil Owner"
-              className="text-right border-l border-white/25 pl-3 hover:opacity-85 transition-opacity"
+              className="min-w-0 flex-1 text-left hover:opacity-80 transition-opacity duration-150"
             >
-              <div className="text-xs font-bold text-white">
+              <div className="truncate text-[13px] font-medium text-stone-900">
                 {user?.username || user?.name || 'owner'}
               </div>
-              <div className="text-[10px] text-white/80 font-mono font-semibold">
+              <div className="font-mono text-[11px] text-stone-500">
                 {user?.role || 'OWNER'}
               </div>
             </button>
@@ -762,55 +919,58 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
               type="button"
               onClick={logout}
               title="Keluar"
-              className="rounded-xl border border-white/25 bg-white/10 p-2 text-white hover:bg-white/20"
+              aria-label="Keluar"
+              className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
             >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-              </svg>
+              <LogoutIcon className="h-4 w-4" />
             </button>
           </div>
         </div>
+      </aside>
 
-        {/* Dedicated Full-Width Tab Row */}
-        <div className="border-t border-white/15 bg-[#0a3810]/70 px-6 py-1.5">
-          <nav
-            role="tablist"
-            aria-label="Menu Back-Office Owner"
-            onKeyDown={handleTabListKeyDown}
-            className="tablist-scroll-row mx-auto flex max-w-7xl items-center gap-1.5 text-xs font-bold"
-          >
-            {OWNER_TABS.map((tab) => {
-              const selected = activeTab === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  ref={(el) => {
-                    tabButtonRefs.current[tab.id] = el;
-                  }}
-                  id={`owner-tab-${tab.id.toLowerCase()}`}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  aria-controls={`owner-panel-${tab.id.toLowerCase()}`}
-                  tabIndex={selected ? 0 : -1}
-                  data-testid={tab.testId}
-                  onClick={() => selectAdminTab(tab.id)}
-                  className={`relative flex-none whitespace-nowrap rounded-xl px-3.5 py-1.5 transition-colors ${
-                    selected
-                      ? 'bg-white/15 text-white shadow-xs ring-1 ring-white/25 after:content-[""] after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-[#ed7a32]'
-                      : 'text-white/80 hover:bg-white/10 hover:text-white'
-                  }`}
-                >
-                  {tab.label}
-                </button>
-              );
-            })}
-          </nav>
-        </div>
-      </header>
+      {/* Main Column: Calm Top Bar + Fluid Content */}
+      <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
+        <header className="z-20 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-stone-200 bg-[#FDFBF7] px-4 sm:px-6 lg:px-8">
+          <div className="flex min-w-0 items-center gap-3">
+            <button
+              type="button"
+              onClick={() => setIsMobileNavOpen(true)}
+              aria-label="Buka menu navigasi"
+              className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-700 hover:bg-stone-100 lg:hidden"
+            >
+              <MenuIcon className="h-4 w-4" />
+            </button>
 
-      {/* Main Content Area */}
-      <main className="flex-1 min-h-0 p-6 overflow-y-auto max-w-7xl w-full mx-auto">
+            <div className="min-w-0">
+              <h1 className="truncate text-base font-semibold text-stone-900 leading-tight">
+                {activeTabMeta.label}
+              </h1>
+              <p className="hidden truncate text-xs text-stone-500 sm:block">
+                {activeTabMeta.subtitle}
+              </p>
+            </div>
+          </div>
+
+          <div className="flex shrink-0 items-center gap-2">
+            <button
+              type="button"
+              onClick={() => navigateTo('/')}
+              title="Buka Layar Kasir"
+              aria-label="Buka Layar Kasir"
+              className="inline-flex h-9 items-center gap-2 whitespace-nowrap rounded-lg border border-stone-300 bg-white px-3.5 text-[13px] font-medium text-stone-800 shadow-xs hover:bg-stone-100 active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
+            >
+              <StorefrontIcon className="h-4 w-4 shrink-0 text-stone-600" />
+              <span>Layar Kasir</span>
+            </button>
+          </div>
+        </header>
+
+        {/* Main Content Area */}
+        <main
+          id="owner-main-content"
+          className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6 lg:px-8"
+        >
+          <div className="mx-auto w-full max-w-[1440px]">
         {/* ========================================================= */}
         {/* TAB 1: RINGKASAN AUDIT LABA & HPP                         */}
         {/* ========================================================= */}
@@ -979,7 +1139,9 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
             <OwnerProfileTab />
           </div>
         )}
-      </main>
+          </div>
+        </main>
+      </div>
 
       {/* ========================================================= */}
       {/* MODAL: TAMBAH / EDIT PRODUK                               */}

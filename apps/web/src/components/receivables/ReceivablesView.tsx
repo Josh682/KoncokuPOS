@@ -1,4 +1,6 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { CheckIcon, RefreshIcon } from '../common/Icons';
+import { TableSkeletonRows } from '../common/Skeleton';
 import {
   formatIndonesianDate,
   formatRupiah,
@@ -138,9 +140,10 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ initialData = 
       {toast && (
         <div
           data-testid="receivables-toast"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 shadow-xs"
+          className="flex items-center gap-2 rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800 shadow-xs"
         >
-          ✓ {toast}
+          <CheckIcon className="h-4 w-4 shrink-0" />
+          <span>{toast}</span>
         </div>
       )}
 
@@ -148,52 +151,52 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ initialData = 
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         <div
           data-testid="summary-total-unpaid"
-          className="rounded-2xl border border-[#DFCFC0] bg-white p-4 shadow-sm"
+          className="rounded-2xl border border-stone-200 bg-white p-5 shadow-card"
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#5C3D28]">
+          <div className="text-xs font-medium text-stone-600">
             Total piutang belum lunas
           </div>
-          <div className="mt-1.5 text-2xl font-black tabular-nums text-[#2B1B12]">
+          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-stone-900">
             {formatRupiah(summary.total_unpaid)}
           </div>
-          <div className="mt-1 text-[11px] font-medium text-stone-500">
+          <div className="mt-1.5 text-xs text-stone-500 font-mono tabular-nums">
             {summary.total_unpaid_count} nota aktif
           </div>
         </div>
 
         <div
           data-testid="summary-due-this-week"
-          className="rounded-2xl border border-[#F9CCAC] bg-[#FEF5EE] p-4 shadow-sm"
+          className="rounded-2xl border border-stone-200 border-l-[3px] border-l-[#d66620] bg-white p-5 shadow-card"
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-[#b34f14]">
+          <div className="text-xs font-medium text-stone-600">
             Jatuh tempo minggu ini
           </div>
-          <div className="mt-1.5 text-2xl font-black tabular-nums text-[#141414]">
+          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-stone-900">
             {formatRupiah(summary.due_this_week)}
           </div>
-          <div className="mt-1 text-[11px] font-medium text-[#8f3f12]">
+          <div className="mt-1.5 text-xs text-amber-800 font-mono tabular-nums">
             {summary.due_this_week_count} nota jatuh tempo ≤ 7 hari
           </div>
         </div>
 
         <div
           data-testid="summary-total-overdue"
-          className="rounded-2xl border border-red-200 bg-red-50 p-4 shadow-sm"
+          className="rounded-2xl border border-stone-200 border-l-[3px] border-l-rose-600 bg-white p-5 shadow-card"
         >
-          <div className="text-[11px] font-bold uppercase tracking-wider text-red-700">
+          <div className="text-xs font-medium text-stone-600">
             Total terlambat
           </div>
-          <div className="mt-1.5 text-2xl font-black tabular-nums text-red-800">
+          <div className="mt-2 font-mono text-2xl font-semibold tabular-nums text-rose-700">
             {formatRupiah(summary.total_overdue)}
           </div>
-          <div className="mt-1 text-[11px] font-medium text-red-600">
+          <div className="mt-1.5 text-xs text-rose-600 font-mono tabular-nums">
             {summary.total_overdue_count} nota melewati jatuh tempo
           </div>
         </div>
       </div>
 
       {/* Filter Pills + Search Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+      <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-card">
         <div className="flex flex-wrap items-center gap-1.5" role="tablist" aria-label="Filter piutang">
           {FILTER_OPTIONS.map((opt) => {
             const active = filter === opt.id;
@@ -205,10 +208,10 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ initialData = 
                 aria-selected={active}
                 data-testid={`receivable-filter-${opt.id}`}
                 onClick={() => setFilter(opt.id)}
-                className={`rounded-xl px-3 py-1.5 text-xs font-bold transition-all ${
+                className={`h-8 rounded-lg px-3 text-xs font-medium transition-[background-color,color] duration-150 ease-unslop ${
                   active
                     ? 'bg-[#0d4715] text-white shadow-xs'
-                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
+                    : 'bg-stone-100 text-stone-700 hover:bg-stone-200/80'
                 }`}
               >
                 {opt.label}
@@ -223,53 +226,55 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ initialData = 
             data-testid="receivable-search-input"
             value={search}
             onChange={(e) => setSearch(e.target.value)}
-            placeholder="Cari pelanggan atau no. nota..."
-            className="w-56 rounded-xl border border-stone-300 px-3 py-1.5 text-xs text-stone-900 placeholder-stone-400 focus:border-[#0d4715] focus:outline-none"
+            placeholder="Cari pelanggan atau nota"
+            className="h-9 w-56 rounded-lg border border-stone-300 bg-white px-3 text-xs text-stone-900 placeholder:text-stone-400"
           />
           <button
             type="button"
             data-testid="receivable-refresh-button"
             onClick={() => void loadReceivables(filter, search)}
             disabled={loading}
-            className="rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 disabled:opacity-50"
+            title="Perbarui piutang"
+            aria-label="Perbarui piutang"
+            className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-[#FDFBF7] text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop disabled:opacity-50"
           >
-            {loading ? 'Memuat...' : 'Perbarui'}
+            <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
           </button>
         </div>
       </div>
 
       {error && (
-        <div className="rounded-2xl border border-red-200 bg-red-50 p-4 text-xs font-semibold text-red-700">
+        <div className="rounded-xl border border-rose-200 bg-rose-50 p-4 text-xs font-medium text-rose-700">
           {error}
         </div>
       )}
 
       {/* Receivables Table (8 required columns + quick Pay action) */}
-      <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-sm">
+      <div className="overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-card">
         <div className="overflow-x-auto">
           <table className="w-full text-left text-xs">
-            <thead className="bg-[#0d4715] text-white text-[11px] font-bold uppercase tracking-wider">
+            <thead className="border-b border-stone-200 bg-[#FAF8F4] text-xs font-medium text-stone-600">
               <tr>
-                <th className="px-4 py-3">Pelanggan</th>
-                <th className="px-4 py-3">No. Nota</th>
-                <th className="px-4 py-3">Tanggal Nota</th>
-                <th className="px-4 py-3">Jatuh Tempo</th>
-                <th className="px-4 py-3 text-right">Total</th>
-                <th className="px-4 py-3 text-right">Sudah Dibayar</th>
-                <th className="px-4 py-3 text-right">Sisa</th>
-                <th className="px-4 py-3">Status</th>
-                <th className="px-4 py-3 text-right">Aksi</th>
+                <th className="px-4 py-3 font-medium">Pelanggan</th>
+                <th className="px-4 py-3 font-medium">No. Nota</th>
+                <th className="px-4 py-3 font-medium">Tanggal Nota</th>
+                <th className="px-4 py-3 font-medium">Jatuh Tempo</th>
+                <th className="px-4 py-3 text-right font-medium">Total</th>
+                <th className="px-4 py-3 text-right font-medium">Sudah Dibayar</th>
+                <th className="px-4 py-3 text-right font-medium">Sisa</th>
+                <th className="px-4 py-3 font-medium">Status</th>
+                <th className="px-4 py-3 text-right font-medium">Aksi</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-stone-100">
-              {items.length === 0 ? (
+            <tbody className="divide-y divide-stone-200/60">
+              {loading && items.length === 0 ? (
+                <TableSkeletonRows rows={5} columns={9} />
+              ) : items.length === 0 ? (
                 <tr>
-                  <td colSpan={9} className="px-4 py-10 text-center text-xs text-stone-500">
-                    {loading
-                      ? 'Memuat data piutang...'
-                      : filter === 'PAID'
-                        ? 'Belum ada riwayat nota tempo yang lunas.'
-                        : 'Tidak ada nota piutang untuk filter ini.'}
+                  <td colSpan={9} className="px-4 py-12 text-center text-xs text-stone-500">
+                    {filter === 'PAID'
+                      ? 'Belum ada riwayat nota tempo yang lunas.'
+                      : 'Tidak ada nota piutang untuk filter ini.'}
                   </td>
                 </tr>
               ) : (
@@ -278,38 +283,38 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ initialData = 
                     key={item.transaction_id}
                     data-testid={`receivable-row-${item.invoice_number}`}
                     onClick={() => setDetailTxId(item.transaction_id)}
-                    className="cursor-pointer hover:bg-[#F6F1E7]/60 transition-colors"
+                    className="cursor-pointer hover:bg-[#FAF8F4] transition-colors duration-150"
                   >
-                    <td className="px-4 py-3 font-bold text-stone-900">
+                    <td className="px-4 py-3.5 font-medium text-stone-900">
                       <div>{item.customer_name}</div>
                       {item.customer_phone && (
-                        <div className="font-mono text-[10px] font-normal text-stone-500">
+                        <div className="font-mono text-xs font-normal text-stone-500">
                           {item.customer_phone}
                         </div>
                       )}
                     </td>
-                    <td className="px-4 py-3 font-mono font-bold text-stone-800">
+                    <td className="px-4 py-3.5 font-mono font-medium text-stone-800">
                       {item.invoice_number}
                     </td>
-                    <td className="px-4 py-3 text-stone-600 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-stone-600 whitespace-nowrap font-mono">
                       {formatWibTimestamp(item.created_at)}
                     </td>
-                    <td className="px-4 py-3 font-medium text-stone-800 whitespace-nowrap">
+                    <td className="px-4 py-3.5 font-medium text-stone-800 whitespace-nowrap">
                       {item.due_date ? formatIndonesianDate(item.due_date) : 'Belum ditentukan'}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-stone-900 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-right font-mono font-medium tabular-nums text-stone-900 whitespace-nowrap">
                       {formatRupiah(item.total_amount)}
                     </td>
-                    <td className="px-4 py-3 text-right font-semibold tabular-nums text-emerald-700 whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-right font-mono font-medium tabular-nums text-[#0d4715] whitespace-nowrap">
                       {formatRupiah(item.paid_amount)}
                     </td>
-                    <td className="px-4 py-3 text-right font-black tabular-nums text-[#2B1B12] whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-right font-mono font-semibold tabular-nums text-stone-900 whitespace-nowrap">
                       {formatRupiah(item.remaining_amount)}
                     </td>
-                    <td className="px-4 py-3 whitespace-nowrap">
+                    <td className="px-4 py-3.5 whitespace-nowrap">
                       <ReceivableStatusBadge status={item.status_info} />
                     </td>
-                    <td className="px-4 py-3 text-right whitespace-nowrap">
+                    <td className="px-4 py-3.5 text-right whitespace-nowrap">
                       {item.remaining_amount > 0 ? (
                         <button
                           type="button"
@@ -318,12 +323,12 @@ export const ReceivablesView: React.FC<ReceivablesViewProps> = ({ initialData = 
                             e.stopPropagation();
                             setPayingItem(item);
                           }}
-                          className="rounded-xl bg-[#0d4715] px-3 py-1.5 text-[11px] font-bold text-white shadow-xs hover:bg-[#0a3810] active:scale-95 transition-all"
+                          className="h-8 rounded-lg bg-[#0d4715] px-3 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
                         >
                           Bayar
                         </button>
                       ) : (
-                        <span className="text-[11px] font-semibold text-stone-400">Arsip</span>
+                        <span className="text-xs font-medium text-stone-400">Arsip</span>
                       )}
                     </td>
                   </tr>

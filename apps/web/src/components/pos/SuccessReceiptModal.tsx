@@ -2,6 +2,7 @@ import React, { useEffect, useCallback } from 'react';
 import { useCartStore } from '../../stores/cartStore';
 import { formatRupiah, resolveReceiptDiscountSummary } from '../../utils/format';
 import { navigateTo } from '../../utils/navigation';
+import { ClockIcon } from '../common/Icons';
 import {
   buildCustomerWhatsAppUrl,
   computeReceivableStatus,
@@ -99,7 +100,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             <span className="text-[11px] font-bold text-stone-600 tracking-wider uppercase">
               Transaksi Berhasil
             </span>
-            <h2 className="text-base font-black text-stone-900 font-mono tracking-tight">
+            <h2 className="text-base font-semibold text-stone-900 font-mono tracking-tight">
               {receipt.invoice_number}
             </h2>
           </div>
@@ -169,7 +170,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
               <div key={idx} className="flex justify-between py-1 text-xs text-stone-800">
                 <div className="truncate pr-2">
                   {isCustom && (
-                    <span className="mr-1 rounded bg-amber-600 px-1 py-0.5 text-[9px] font-black text-white">
+                    <span className="mr-1 rounded bg-amber-600 px-1 py-0.5 text-[9px] font-semibold text-white">
                       CUSTOM
                     </span>
                   )}
@@ -222,7 +223,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
               </div>
               <div className="flex justify-between text-[#5C3D28]">
                 <span>Sisa Tagihan</span>
-                <span className="font-black text-[#b34f14]">
+                <span className="font-semibold text-[#b34f14]">
                   {formatRupiah(receivableStatus.remaining_amount)}
                 </span>
               </div>
@@ -271,7 +272,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             type="button"
             data-testid="send-wa-receipt-button"
             onClick={handleSendWhatsApp}
-            className="w-full rounded-xl bg-emerald-700 py-3 text-xs font-bold text-white shadow-md hover:bg-emerald-800 active:scale-[0.99] transition-all flex items-center justify-center gap-2"
+            className="w-full rounded-xl bg-emerald-700 py-3 text-xs font-bold text-white shadow-md hover:bg-emerald-800 active:scale-[0.99] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop flex items-center justify-center gap-2"
           >
             <svg className="h-4 w-4" fill="currentColor" viewBox="0 0 24 24">
               <path d="M17.472 14.382c-.301-.15-1.78-.878-2.056-.978-.276-.1-.476-.15-.677.15-.2.301-.777.978-.953 1.178-.175.2-.351.226-.652.075-.301-.15-1.272-.469-2.423-1.496-.896-.799-1.5-1.786-1.676-2.087-.175-.301-.019-.464.132-.614.136-.135.301-.351.452-.527.15-.175.201-.301.301-.501.1-.2.05-.376-.025-.527-.075-.15-.677-1.632-.928-2.234-.244-.587-.492-.507-.677-.516-.175-.008-.376-.01-.577-.01-.2 0-.527.075-.803.376-.276.301-1.054 1.03-1.054 2.511s1.079 2.912 1.229 3.113c.15.2 2.123 3.242 5.143 4.547.718.311 1.279.497 1.716.636.722.23 1.378.197 1.897.12.578-.087 1.78-.727 2.031-1.43.251-.703.251-1.305.176-1.43-.075-.125-.276-.201-.577-.351z" />
@@ -287,9 +288,9 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
               resetCheckout();
               navigateTo('/history');
             }}
-            className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-amber-950 hover:bg-amber-400 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-xs"
+            className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-amber-950 hover:bg-amber-400 active:scale-[0.99] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop flex items-center justify-center gap-2 shadow-xs"
           >
-            <span>🕒</span>
+            <ClockIcon className="h-4 w-4 shrink-0" />
             <span>Tutup Struk &amp; Lihat Antrean Pesanan</span>
           </button>
 
@@ -301,7 +302,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
               resetCheckout();
               navigateTo('/');
             }}
-            className="w-full rounded-xl border border-stone-300 bg-white py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 active:scale-[0.99] transition-all"
+            className="w-full rounded-xl border border-stone-300 bg-white py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 active:scale-[0.99] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
           >
             Transaksi Baru (Kembali ke Layar Kasir) (Esc)
           </button>

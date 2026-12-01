@@ -11,36 +11,47 @@ export default {
   ],
   theme: {
     extend: {
+      fontFamily: {
+        sans: ['"Instrument Sans"', 'system-ui', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+        mono: ['"IBM Plex Mono"', 'ui-monospace', 'SFMono-Regular', 'Menlo', 'monospace'],
+      },
+      boxShadow: {
+        xs: '0 1px 2px rgba(31, 27, 22, 0.05)',
+        card: '0 1px 2px rgba(31, 27, 22, 0.04), 0 1px 3px rgba(31, 27, 22, 0.03)',
+        float: '0 8px 24px rgba(31, 27, 22, 0.08)',
+      },
+      transitionTimingFunction: {
+        unslop: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      },
       colors: {
-        // Core Toko Kopi Koncoku 5-color palette:
-        // Black (#141414), Broken White (#F4F0E8 / #FAF8F4), Coffee Brown (#5C3D28), #0d4715, #ed7a32
+        // Core Toko Kopi Koncoku palette tuned to warm paper & espresso ink
         forest: '#0d4715',
         tangerine: '#ed7a32',
-        'broken-white': '#F4F0E8',
+        'broken-white': '#F7F4EE',
         coffee: {
           50: '#F8F4EE',
-          100: '#EFE7DC',
-          200: '#DFCFC0',
-          300: '#C8B09A',
-          400: '#A9886D',
-          500: '#8A674C',
+          100: '#EFE9DF',
+          200: '#DFD3C3',
+          300: '#C8B49E',
+          400: '#A98B6F',
+          500: '#8A694D',
           600: '#6F4E37',
           700: '#5C3D28',
           800: '#4A3020',
           900: '#352216',
         },
         stone: {
-          50: '#FAF8F4',
-          100: '#F4F0E8',
-          200: '#E5DDD0',
-          300: '#D2C6B5',
-          400: '#A69684',
-          500: '#7D6D5E',
-          600: '#5C4B3E',
-          700: '#4A3020',
-          800: '#2E2119',
-          900: '#141414',
-          950: '#0A0A0A',
+          50: '#FDFBF7',
+          100: '#F7F4EE',
+          200: '#E7E0D5',
+          300: '#D4C9B8',
+          400: '#A69887',
+          500: '#7B7266',
+          600: '#5E554A',
+          700: '#463E35',
+          800: '#2E2821',
+          900: '#1F1B16',
+          950: '#12110F',
         },
         emerald: {
           50: '#EEF5EF',

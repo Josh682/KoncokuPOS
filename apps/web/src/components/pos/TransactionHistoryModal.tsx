@@ -3,6 +3,7 @@ import type { TransactionListItem } from '@koncoku/shared';
 import { posRepository } from '../../services/posRepository';
 import { isAbortError } from '../../utils/async';
 import { formatRupiah } from '../../utils/format';
+import { ReceiptIcon, RefreshIcon, XIcon } from '../common/Icons';
 
 interface TransactionHistoryModalProps {
   isOpen: boolean;
@@ -86,11 +87,11 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
         {/* Header */}
         <div className="flex items-center justify-between border-b border-stone-100 pb-3 shrink-0">
           <div className="flex items-center gap-2">
-            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-900 text-xs text-white font-mono font-bold">
-              📜
+            <span className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-900 text-white">
+              <ReceiptIcon className="h-4 w-4" />
             </span>
             <div>
-              <h2 className="text-sm font-black uppercase tracking-tight text-stone-900">
+              <h2 className="text-sm font-semibold uppercase tracking-tight text-stone-900">
                 Riwayat Transaksi Kasir (Hari Ini)
               </h2>
               <span className="text-[11px] text-stone-600">
@@ -108,14 +109,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
               className="rounded-lg border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-50 hover:text-stone-900"
               title="Perbarui Riwayat"
             >
-              <svg
-                className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
-                fill="none"
-                viewBox="0 0 24 24"
-                stroke="currentColor"
-              >
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15" />
-              </svg>
+              <RefreshIcon className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`} />
             </button>
 
             <button
@@ -124,9 +118,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
               onClick={onClose}
               className="rounded-lg p-1.5 text-stone-600 hover:bg-stone-100 hover:text-stone-900"
             >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <XIcon className="h-4 w-4" />
             </button>
           </div>
         </div>
@@ -163,7 +155,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                 <div
                   key={tx.id}
                   data-testid={`transaction-item-${tx.invoice_number}`}
-                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 transition-all hover:bg-stone-50"
+                  className="rounded-xl border border-stone-200 bg-stone-50/70 p-3.5 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop hover:bg-stone-50"
                 >
                   <div className="flex items-start justify-between gap-2">
                     <div>
@@ -225,7 +217,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
 
                     {/* Right side: Amount and Void Action Button */}
                     <div className="text-right shrink-0">
-                      <div className="text-xs font-black text-stone-900">
+                      <div className="text-xs font-semibold text-stone-900">
                         {formatRupiah(tx.total_amount)}
                       </div>
 
@@ -235,7 +227,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                             type="button"
                             data-testid={`request-void-btn-${tx.invoice_number}`}
                             onClick={() => onRequestVoid(tx)}
-                            className="rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-red-600 active:scale-95 transition-all"
+                            className="rounded-lg bg-stone-900 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-red-600 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
                           >
                             Ajukan Void
                           </button>
@@ -246,7 +238,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                             type="button"
                             data-testid={`check-pending-void-btn-${tx.invoice_number}`}
                             onClick={() => onCheckPendingVoid(tx)}
-                            className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-amber-600 active:scale-95 transition-all"
+                            className="rounded-lg bg-amber-500 px-2.5 py-1 text-[11px] font-bold text-white shadow-sm hover:bg-amber-600 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
                           >
                             Cek / Masukkan OTP
                           </button>

@@ -1,4 +1,5 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { XIcon } from '../common/Icons';
 import {
   formatIndonesianDate,
   formatRupiah,
@@ -145,15 +146,15 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
         if (e.target === e.currentTarget) onClose();
       }}
     >
-      <div className="flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-2xl">
+      <div className="flex max-h-[90dvh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-float">
         {/* Header */}
-        <div className="flex items-center justify-between bg-[#0d4715] px-6 py-4 text-white shrink-0">
+        <div className="flex items-center justify-between border-b border-stone-200 bg-[#FDFBF7] px-6 py-4 shrink-0">
           <div>
-            <h2 className="text-base font-black tracking-tight">
+            <h2 className="text-base font-semibold text-stone-900">
               Detail Nota Piutang {rec ? `#${rec.invoice_number}` : ''}
             </h2>
             {rec && (
-              <p className="mt-0.5 text-xs text-white/85">
+              <p className="mt-0.5 text-xs text-stone-500">
                 {rec.customer_name} • Dibuat {formatWibTimestamp(rec.created_at)} WIB
               </p>
             )}
@@ -161,9 +162,10 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg p-1.5 text-white/80 hover:bg-white/15 hover:text-white"
+            aria-label="Tutup detail nota"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 hover:text-stone-900"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -259,13 +261,13 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
                 <div className="grid grid-cols-3 gap-3 border-t border-[#DFCFC0] pt-3 text-xs">
                   <div>
                     <div className="text-[11px] font-semibold text-[#5C3D28]">Total Nota</div>
-                    <div className="mt-0.5 text-sm font-black tabular-nums text-[#2B1B12]">
+                    <div className="mt-0.5 text-sm font-semibold tabular-nums text-[#2B1B12]">
                       {formatRupiah(rec.total_amount)}
                     </div>
                   </div>
                   <div>
                     <div className="text-[11px] font-semibold text-[#5C3D28]">Sudah Dibayar</div>
-                    <div className="mt-0.5 text-sm font-black tabular-nums text-emerald-700">
+                    <div className="mt-0.5 text-sm font-semibold tabular-nums text-emerald-700">
                       {formatRupiah(rec.paid_amount)}
                     </div>
                   </div>
@@ -273,7 +275,7 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
                     <div className="text-[11px] font-semibold text-[#5C3D28]">Sisa Tagihan</div>
                     <div
                       data-testid="detail-remaining-amount"
-                      className="mt-0.5 text-sm font-black tabular-nums text-[#b34f14]"
+                      className="mt-0.5 text-sm font-semibold tabular-nums text-[#b34f14]"
                     >
                       {formatRupiah(rec.remaining_amount)}
                     </div>
@@ -283,7 +285,7 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
 
               {/* Invoice Items */}
               <div>
-                <h3 className="mb-2 text-xs font-black uppercase tracking-wider text-stone-700">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-stone-700">
                   Rincian Item Nota
                 </h3>
                 <div className="overflow-hidden rounded-xl border border-stone-200 divide-y divide-stone-100">
@@ -310,7 +312,7 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
 
               {/* Chronological Payment History */}
               <div>
-                <h3 className="mb-2 text-xs font-black uppercase tracking-wider text-stone-700">
+                <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-stone-700">
                   Riwayat Pembayaran ({detail.payments.length})
                 </h3>
                 {detail.payments.length === 0 ? (
@@ -362,7 +364,7 @@ export const ReceivableDetailModal: React.FC<ReceivableDetailModalProps> = ({
               {/* Due Date Audit Logs */}
               {detail.due_date_logs.length > 0 && (
                 <div>
-                  <h3 className="mb-2 text-xs font-black uppercase tracking-wider text-stone-700">
+                  <h3 className="mb-2 text-xs font-semibold uppercase tracking-wider text-stone-700">
                     Riwayat Perubahan Jatuh Tempo
                   </h3>
                   <div className="space-y-1.5">

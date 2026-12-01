@@ -1,4 +1,5 @@
 import React, { useId, useMemo, useState } from 'react';
+import { CalendarIcon, XIcon } from '../common/Icons';
 import {
   ANALYTICS_PERIODS,
   EXPENSE_CATEGORIES,
@@ -289,15 +290,15 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
   return (
     <div
       data-testid={testId}
-      className={`${className} rounded-2xl border border-stone-200 bg-stone-50/60 p-4 owner-panel-containment`}
+      className={`${className} rounded-xl border border-stone-200 bg-[#FDFBF7] p-4 owner-panel-containment`}
     >
       <div className="flex items-start justify-between gap-2">
         <div>
-          <h3 className="text-xs font-black text-stone-900 uppercase tracking-wider">{title}</h3>
-          {subtitle && <p className="mt-0.5 text-[11px] text-stone-500">{subtitle}</p>}
+          <h3 className="text-sm font-semibold text-stone-900">{title}</h3>
+          {subtitle && <p className="mt-0.5 text-xs text-stone-500">{subtitle}</p>}
         </div>
         {isLoading && (
-          <span className="shrink-0 text-[11px] font-semibold text-amber-700">Memuat...</span>
+          <span className="shrink-0 text-xs font-medium text-stone-500">Memuat...</span>
         )}
       </div>
 
@@ -308,7 +309,7 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
           {emptyMessage}
         </div>
       ) : (
-        <div className="mt-3 space-y-4">
+        <div className="mt-4 space-y-4">
           <div className="flex flex-col sm:flex-row items-center gap-4">
             <svg
               role="img"
@@ -333,52 +334,50 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
                       key={item.key}
                       d={buildArcSectorPath(110, 110, isActive ? 94 : 90, 52, startDeg, endDeg)}
                       fill={color}
-                      stroke="#ffffff"
+                      stroke="#FDFBF7"
                       strokeWidth={1.5}
-                      className="cursor-pointer transition-all"
+                      className="cursor-pointer transition-opacity duration-150 ease-unslop"
                       onMouseEnter={() => setSelectedKey(item.key)}
                       onClick={() => setSelectedKey(item.key)}
                     >
-                      <title>
-                        {item.label}: {formatRupiah(item.amount)} ({item.percentage}%)
-                      </title>
+                      <title>{`${item.label}: ${formatRupiah(item.amount)} (${item.percentage}%)`}</title>
                     </path>
                   );
                 })
               )}
-              <text x={110} y={104} textAnchor="middle" className="fill-stone-500 text-[9px] font-bold">
+              <text x={110} y={104} textAnchor="middle" className="fill-stone-500 text-[9px] font-medium">
                 {centerLabel}
               </text>
               <text
                 x={110}
                 y={122}
                 textAnchor="middle"
-                className="fill-stone-900 text-[12px] font-black font-mono"
+                className="fill-stone-900 text-[12px] font-semibold font-mono"
               >
                 {formatCompactIdr(pieData.totalAmount)}
               </text>
             </svg>
 
             {activeSlice && (
-              <div className="flex-1 w-full rounded-2xl border border-stone-200 bg-white p-3.5 text-xs">
+              <div className="flex-1 w-full rounded-xl border border-stone-200 bg-white p-3.5 text-xs">
                 <div className="flex items-center gap-2">
                   <span
-                    className="h-3 w-3 rounded-full shrink-0"
+                    className="h-2.5 w-2.5 rounded-full shrink-0"
                     style={{ backgroundColor: activeSlice.color }}
                   />
-                  <span className="font-black text-stone-900 truncate">
+                  <span className="font-semibold text-stone-900 truncate">
                     {activeSlice.item.label}
                   </span>
                 </div>
-                <div className="mt-1 font-mono text-[11px] text-stone-500">
+                <div className="mt-1 font-mono text-xs text-stone-500">
                   {activeSlice.item.meta}
                 </div>
-                <div className="mt-2.5 flex items-baseline justify-between gap-2">
-                  <span className="font-mono text-sm font-black text-stone-900 tabular-nums">
+                <div className="mt-3 flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-sm font-semibold text-stone-900 tabular-nums">
                     {formatRupiah(activeSlice.item.amount)}
                   </span>
                   <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${badgeClassName}`}
+                    className={`rounded-md px-2 py-0.5 font-mono text-xs font-medium tabular-nums ${badgeClassName}`}
                   >
                     {activeSlice.item.percentage}%
                   </span>
@@ -395,10 +394,10 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
                   <button
                     type="button"
                     onClick={() => setSelectedKey(item.key)}
-                    className={`w-full rounded-xl px-2.5 py-1.5 text-left transition-colors ${
+                    className={`w-full rounded-lg px-2.5 py-2 text-left transition-colors duration-150 ease-unslop ${
                       isSelected
-                        ? `bg-white ring-1 ${activeRingClassName} shadow-2xs`
-                        : 'hover:bg-white/70'
+                        ? `bg-white ring-1 ${activeRingClassName} shadow-xs`
+                        : 'hover:bg-white/80'
                     }`}
                   >
                     <div className="flex items-center justify-between gap-2">
@@ -407,15 +406,15 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
                           className="h-2.5 w-2.5 rounded-full shrink-0"
                           style={{ backgroundColor: color }}
                         />
-                        <span className="truncate font-semibold text-stone-800">{item.label}</span>
+                        <span className="truncate font-medium text-stone-800">{item.label}</span>
                       </span>
-                      <span className="shrink-0 pl-2 font-mono text-[11px] font-bold text-stone-700 tabular-nums">
+                      <span className="shrink-0 pl-2 font-mono text-xs font-medium text-stone-600 tabular-nums">
                         {item.countText} • {item.percentage}%
                       </span>
                     </div>
-                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-stone-200/70">
+                    <div className="mt-1.5 h-1 w-full overflow-hidden rounded-full bg-stone-200/80">
                       <div
-                        className="h-full rounded-full transition-all"
+                        className="h-full rounded-full"
                         style={{
                           width: `${Math.max(2, Math.min(100, item.percentage))}%`,
                           backgroundColor: color,
@@ -433,7 +432,7 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
               type="button"
               data-testid={`${testId}-expand-toggle`}
               onClick={() => setShowAllItems((v) => !v)}
-              className="w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100 transition-colors"
+              className="h-8 w-full rounded-lg border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 transition-colors duration-150"
             >
               {showAllItems ? 'Ringkas ke Top 5' : `Lihat semua ${items.length} item`}
             </button>
@@ -612,26 +611,26 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
   return (
     <section
       data-testid="analytics-charts-section"
-      className="space-y-4 rounded-3xl border border-stone-200 bg-white p-6 shadow-sm"
+      className="space-y-5 rounded-2xl border border-stone-200 bg-white p-5 shadow-card"
     >
       {/* Analytics Sub-Filter Header (Syncs with Global Date Range) */}
-      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-100 pb-4">
-        <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-200/80 pb-4">
+        <h2 className="text-sm font-semibold text-stone-900">
           Analitik Komposisi &amp; Tren Keuangan
         </h2>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
           {/* Category Filter */}
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={categorySelectId} className="font-bold text-stone-600 uppercase">
-              Kategori:
+          <div className="flex items-center gap-2">
+            <label htmlFor={categorySelectId} className="font-medium text-stone-600">
+              Kategori
             </label>
             <select
               id={categorySelectId}
               data-testid="analytics-category-select"
               value={filters.category}
               onChange={(e) => handleCategoryChange(e.target.value as ProductCategory | 'ALL')}
-              className="rounded-xl border border-stone-300 px-3 py-1.5 font-medium text-stone-800"
+              className="h-9 rounded-lg border border-stone-300 bg-white px-3 font-medium text-stone-800"
             >
               <option value="ALL">Semua Kategori</option>
               {PRODUCT_CATEGORIES.map((cat) => (
@@ -643,9 +642,9 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
           </div>
 
           {/* Item Filter */}
-          <div className="flex items-center gap-1.5">
-            <label htmlFor={itemSelectId} className="font-bold text-stone-600 uppercase">
-              Item:
+          <div className="flex items-center gap-2">
+            <label htmlFor={itemSelectId} className="font-medium text-stone-600">
+              Item
             </label>
             <select
               id={itemSelectId}
@@ -657,7 +656,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                   product_id: e.target.value,
                 })
               }
-              className="max-w-[200px] rounded-xl border border-stone-300 px-3 py-1.5 font-medium text-stone-800"
+              className="h-9 max-w-[200px] rounded-lg border border-stone-300 bg-white px-3 font-medium text-stone-800"
             >
               <option value="ALL">Semua Item</option>
               {filteredItemsForDropdown.map((prod) => (
@@ -672,36 +671,36 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
 
       {/* Active Cross-Filter Chips */}
       {hasSubFilter && (
-        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs">
-          <span className="font-bold text-amber-900">Filter Aktif:</span>
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-stone-200 bg-[#FAF8F4] px-3.5 py-2 text-xs">
+          <span className="font-medium text-stone-700">Filter Aktif:</span>
           {paymentMethod !== 'ALL' && (
             <button
               type="button"
               onClick={onClearPaymentMethod}
-              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-bold text-stone-800 border border-amber-300 hover:bg-amber-100"
+              className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-medium text-stone-800 border border-stone-300 hover:bg-stone-100"
             >
               <span>Metode: {paymentMethod}</span>
-              <span aria-hidden="true">×</span>
+              <XIcon className="h-3 w-3 text-stone-500" />
             </button>
           )}
           {activeCategory !== 'ALL' && (
             <button
               type="button"
               onClick={() => handleCategoryChange('ALL')}
-              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-bold text-stone-800 border border-amber-300 hover:bg-amber-100"
+              className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-medium text-stone-800 border border-stone-300 hover:bg-stone-100"
             >
               <span>Kategori: {CATEGORY_LABELS[activeCategory] ?? activeCategory}</span>
-              <span aria-hidden="true">×</span>
+              <XIcon className="h-3 w-3 text-stone-500" />
             </button>
           )}
           {selectedProductName && (
             <button
               type="button"
               onClick={() => onChangeFilters({ ...filters, product_id: 'ALL' })}
-              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-bold text-stone-800 border border-amber-300 hover:bg-amber-100"
+              className="inline-flex items-center gap-1.5 rounded-md bg-white px-2.5 py-1 font-medium text-stone-800 border border-stone-300 hover:bg-stone-100"
             >
               <span>Item: {selectedProductName}</span>
-              <span aria-hidden="true">×</span>
+              <XIcon className="h-3 w-3 text-stone-500" />
             </button>
           )}
           <button
@@ -714,7 +713,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
               });
               onClearPaymentMethod?.();
             }}
-            className="ml-auto font-bold text-amber-800 underline hover:text-amber-950"
+            className="ml-auto font-medium text-stone-700 underline hover:text-stone-900"
           >
             Reset Semua Filter
           </button>
@@ -724,116 +723,30 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
       {error && (
         <div
           role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-semibold text-red-700"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
         >
           {error}
         </div>
       )}
 
-      {/* Charts Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* DONUT 1: KOMPOSISI PENJUALAN PER ITEM */}
-        <DonutPieCard
-          testId="analytics-pie-card"
-          title="Komposisi Penjualan per Item"
-          ariaLabel="Komposisi penjualan per item"
-          centerLabel="TOTAL ITEM"
-          emptyMessage="Belum ada data penjualan item pada filter periode ini."
-          isLoading={isLoading}
-          items={salesPieItems}
-          palette={PIE_PALETTE}
-          badgeClassName="bg-amber-100 text-amber-900"
-          activeRingClassName="ring-amber-400"
-          className="lg:col-span-6"
-        />
-
-        {/* DONUT 2: KOMPOSISI PENGELUARAN BELANJA DADAKAN */}
-        <DonutPieCard
-          testId="analytics-expense-pie-card"
-          title="Komposisi Pengeluaran Belanja Dadakan"
-          ariaLabel="Komposisi pengeluaran belanja dadakan"
-          centerLabel="BELANJA DADAKAN"
-          emptyMessage={
-            hasExpenseFilter
-              ? 'Tidak ada pengeluaran belanja dadakan yang cocok dengan filter.'
-              : 'Belum ada pengeluaran belanja dadakan pada periode ini.'
-          }
-          isLoading={isLoading}
-          items={expensePieItems}
-          palette={EXPENSE_PIE_PALETTE}
-          badgeClassName="bg-coffee-100 text-coffee-900"
-          activeRingClassName="ring-coffee-400"
-          className="lg:col-span-6"
-          filterBar={
-            <div className="flex flex-wrap items-center gap-2 text-xs">
-              <div className="flex-1 min-w-[150px]">
-                <label htmlFor={expenseSearchInputId} className="sr-only">
-                  Cari deskripsi pengeluaran
-                </label>
-                <input
-                  id={expenseSearchInputId}
-                  data-testid="analytics-expense-search-input"
-                  type="search"
-                  placeholder="Cari deskripsi pengeluaran..."
-                  value={expenseSearchQuery}
-                  onChange={(e) => setExpenseSearchQuery(e.target.value)}
-                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-800 placeholder:text-stone-400"
-                />
-              </div>
-              <div>
-                <label htmlFor={expenseCategorySelectId} className="sr-only">
-                  Filter kategori belanja dadakan
-                </label>
-                <select
-                  id={expenseCategorySelectId}
-                  data-testid="analytics-expense-category-select"
-                  value={expenseCategoryFilter}
-                  onChange={(e) =>
-                    setExpenseCategoryFilter(e.target.value as ExpenseCategory | 'ALL')
-                  }
-                  className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-800"
-                >
-                  <option value="ALL">Semua Kategori</option>
-                  {EXPENSE_CATEGORIES.map((cat) => (
-                    <option key={cat} value={cat}>
-                      {EXPENSE_CATEGORY_LABELS[cat] ?? cat}
-                    </option>
-                  ))}
-                </select>
-              </div>
-              {hasExpenseFilter && (
-                <button
-                  type="button"
-                  data-testid="analytics-expense-filter-reset"
-                  onClick={() => {
-                    setExpenseCategoryFilter('ALL');
-                    setExpenseSearchQuery('');
-                  }}
-                  className="rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
-                >
-                  Reset
-                </button>
-              )}
-            </div>
-          }
-        />
-
-        {/* TREND LINE CHART CARD (Omzet, Pengeluaran, Laba Bersih) */}
+      {/* Charts Grid: Primary Trend Chart first for visual dominance, composition donuts below */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        {/* PRIMARY FOCAL CHART: TREND LINE CHART (Omzet, Pengeluaran, Laba Bersih) */}
         <div
           data-testid="analytics-line-card"
-          className="lg:col-span-12 rounded-2xl border border-stone-200 bg-stone-50/60 p-4 owner-panel-containment"
+          className="lg:col-span-12 rounded-xl border border-stone-200 bg-[#FDFBF7] p-5 owner-panel-containment"
         >
           <div className="flex flex-wrap items-center justify-between gap-3">
-            <h3 className="text-xs font-black text-stone-900 uppercase tracking-wider">
+            <h3 className="text-sm font-semibold text-stone-900">
               Tren Omzet, Pengeluaran &amp; Laba Bersih
             </h3>
 
             <div className="flex flex-wrap items-center gap-3">
-              {/* Granularity Switcher moved inside Line Chart card */}
+              {/* Granularity Switcher */}
               <div
                 role="group"
                 aria-label="Granularitas grafik tren"
-                className="flex items-center rounded-xl border border-stone-200 bg-white p-0.5 text-[11px]"
+                className="flex items-center rounded-lg border border-stone-200 bg-white p-0.5 text-xs"
               >
                 {ANALYTICS_PERIODS.map((p) => {
                   const active = (filters.period ?? 'WEEKLY') === p;
@@ -849,7 +762,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                           period: p,
                         })
                       }
-                      className={`rounded-lg px-2.5 py-1 font-bold transition-all ${
+                      className={`h-7 rounded-md px-2.5 font-medium transition-[background-color,color] duration-150 ease-unslop ${
                         active
                           ? 'bg-[#0d4715] text-white shadow-xs'
                           : 'text-stone-600 hover:text-stone-900'
@@ -862,44 +775,44 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
               </div>
 
               {/* Interactive Series Toggles */}
-              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+              <div className="flex flex-wrap items-center gap-1.5 text-xs font-medium">
                 <button
                   type="button"
                   aria-pressed={visibleSeries.omzet}
                   onClick={() => setVisibleSeries((s) => ({ ...s, omzet: !s.omzet }))}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
+                  className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 transition-[background-color,border-color,color] duration-150 ease-unslop ${
                     visibleSeries.omzet
-                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      ? 'border-emerald-300 bg-emerald-50 text-[#0d4715]'
                       : 'border-stone-200 bg-white text-stone-400'
                   }`}
                 >
-                  <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                  <span className="h-2 w-2 rounded-full bg-[#0d4715]" />
                   <span>Omzet</span>
                 </button>
                 <button
                   type="button"
                   aria-pressed={visibleSeries.expenses}
                   onClick={() => setVisibleSeries((s) => ({ ...s, expenses: !s.expenses }))}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
+                  className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 transition-[background-color,border-color,color] duration-150 ease-unslop ${
                     visibleSeries.expenses
                       ? 'border-coffee-300 bg-coffee-50 text-coffee-800'
                       : 'border-stone-200 bg-white text-stone-400'
                   }`}
                 >
-                  <span className="h-2 w-2 rounded-full bg-coffee-700" />
+                  <span className="h-2 w-2 rounded-full bg-[#5c3d28]" />
                   <span>Pengeluaran</span>
                 </button>
                 <button
                   type="button"
                   aria-pressed={visibleSeries.net_margin}
                   onClick={() => setVisibleSeries((s) => ({ ...s, net_margin: !s.net_margin }))}
-                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
+                  className={`flex h-8 items-center gap-1.5 rounded-lg border px-2.5 transition-[background-color,border-color,color] duration-150 ease-unslop ${
                     visibleSeries.net_margin
                       ? 'border-amber-300 bg-amber-50 text-amber-900'
                       : 'border-stone-200 bg-white text-stone-400'
                   }`}
                 >
-                  <span className="h-2 w-2 rounded-full bg-amber-600" />
+                  <span className="h-2 w-2 rounded-full bg-[#ed7a32]" />
                   <span>Net Margin</span>
                 </button>
               </div>
@@ -907,19 +820,20 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
           </div>
 
           {lineGeometry.mappedPoints.length === 0 ? (
-            <div className="flex h-56 items-center justify-center text-xs text-stone-500">
+            <div className="flex h-64 items-center justify-center text-xs text-stone-500">
               Belum ada titik waktu analitik.
             </div>
           ) : (
-            <div className="mt-3 space-y-2.5">
+            <div className="mt-4 space-y-3">
               {/* Active Point Readout Bar */}
               {activePoint && (
-                <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-stone-200 bg-white px-3.5 py-2 text-xs">
-                  <span className="font-mono font-black text-stone-800">
-                    📅 {activePoint.point.label}
+                <div className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-stone-200 bg-white px-3.5 py-2 text-xs">
+                  <span className="inline-flex items-center gap-1.5 font-mono font-medium text-stone-800">
+                    <CalendarIcon className="h-4 w-4 text-stone-500" />
+                    <span>{activePoint.point.label}</span>
                   </span>
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] font-bold tabular-nums">
-                    <span className="text-emerald-700">
+                  <div className="flex flex-wrap items-center gap-4 font-mono text-xs font-medium tabular-nums">
+                    <span className="text-[#0d4715]">
                       Omzet: {formatRupiah(activePoint.point.omzet)}
                     </span>
                     <span className="text-coffee-700">
@@ -942,7 +856,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                   aria-label="Tren Omzet, Pengeluaran, dan Laba Bersih dalam Rupiah"
                   viewBox={`0 0 ${lineGeometry.width} ${lineGeometry.height}`}
                   preserveAspectRatio="xMidYMid meet"
-                  className="w-full min-w-[540px] h-[250px] sm:h-[270px]"
+                  className="w-full min-w-[540px] h-[270px] sm:h-[300px]"
                 >
                   {/* Y-axis Horizontal Gridlines & Clean Human-Readable Labels */}
                   {lineGeometry.ticks.map((tick, idx) => (
@@ -952,7 +866,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                         y1={tick.y}
                         x2={lineGeometry.width - 24}
                         y2={tick.y}
-                        stroke="#e7e5e4"
+                        stroke="#E7E0D5"
                         strokeDasharray="3 3"
                       />
                       <text
@@ -973,7 +887,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                       y1={lineGeometry.zeroY}
                       x2={lineGeometry.width - 24}
                       y2={lineGeometry.zeroY}
-                      stroke="#78716c"
+                      stroke="#7B7266"
                       strokeWidth={1}
                     />
                   )}
@@ -983,7 +897,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                     <polyline
                       fill="none"
                       stroke="#0d4715"
-                      strokeWidth={2.75}
+                      strokeWidth={2.5}
                       strokeLinejoin="round"
                       strokeLinecap="round"
                       points={lineGeometry.omzetPolyline}
@@ -993,7 +907,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                     <polyline
                       fill="none"
                       stroke="#5c3d28"
-                      strokeWidth={2.5}
+                      strokeWidth={2}
                       strokeLinejoin="round"
                       strokeLinecap="round"
                       points={lineGeometry.expensesPolyline}
@@ -1003,7 +917,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                     <polyline
                       fill="none"
                       stroke="#ed7a32"
-                      strokeWidth={2.5}
+                      strokeWidth={2.25}
                       strokeDasharray="6 3"
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -1031,7 +945,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             y1={lineGeometry.padTop}
                             x2={m.x}
                             y2={lineGeometry.height - lineGeometry.padBottom}
-                            stroke="#d6d3d1"
+                            stroke="#D4C9B8"
                             strokeWidth={1.5}
                           />
                         )}
@@ -1041,7 +955,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             cy={m.yOmzet}
                             r={isFocused ? 5 : 3.5}
                             fill="#0d4715"
-                            stroke="#ffffff"
+                            stroke="#FDFBF7"
                             strokeWidth={1.5}
                           />
                         )}
@@ -1051,7 +965,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             cy={m.yExpenses}
                             r={isFocused ? 5 : 3.5}
                             fill="#5c3d28"
-                            stroke="#ffffff"
+                            stroke="#FDFBF7"
                             strokeWidth={1.5}
                           />
                         )}
@@ -1061,7 +975,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             cy={m.yMargin}
                             r={isFocused ? 5 : 3.5}
                             fill="#ed7a32"
-                            stroke="#ffffff"
+                            stroke="#FDFBF7"
                             strokeWidth={1.5}
                           />
                         )}
@@ -1072,8 +986,8 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                           textAnchor="middle"
                           className={`font-mono ${
                             isFocused
-                              ? 'fill-stone-900 text-[10px] font-bold'
-                              : 'fill-stone-500 text-[9px]'
+                              ? 'fill-stone-900 text-[10px] font-semibold'
+                              : 'fill-stone-500 text-[10px]'
                           }`}
                         >
                           {m.point.label}
@@ -1095,6 +1009,92 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
             </div>
           )}
         </div>
+
+        {/* DONUT 1: KOMPOSISI PENJUALAN PER ITEM */}
+        <DonutPieCard
+          testId="analytics-pie-card"
+          title="Komposisi Penjualan per Item"
+          ariaLabel="Komposisi penjualan per item"
+          centerLabel="TOTAL ITEM"
+          emptyMessage="Belum ada data penjualan item pada filter periode ini."
+          isLoading={isLoading}
+          items={salesPieItems}
+          palette={PIE_PALETTE}
+          badgeClassName="bg-amber-100 text-amber-900"
+          activeRingClassName="ring-stone-300"
+          className="lg:col-span-6"
+        />
+
+        {/* DONUT 2: KOMPOSISI PENGELUARAN BELANJA DADAKAN */}
+        <DonutPieCard
+          testId="analytics-expense-pie-card"
+          title="Komposisi Pengeluaran Belanja Dadakan"
+          ariaLabel="Komposisi pengeluaran belanja dadakan"
+          centerLabel="BELANJA DADAKAN"
+          emptyMessage={
+            hasExpenseFilter
+              ? 'Tidak ada pengeluaran belanja dadakan yang cocok dengan filter.'
+              : 'Belum ada pengeluaran belanja dadakan pada periode ini.'
+          }
+          isLoading={isLoading}
+          items={expensePieItems}
+          palette={EXPENSE_PIE_PALETTE}
+          badgeClassName="bg-coffee-100 text-coffee-900"
+          activeRingClassName="ring-stone-300"
+          className="lg:col-span-6"
+          filterBar={
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex-1 min-w-[150px]">
+                <label htmlFor={expenseSearchInputId} className="sr-only">
+                  Cari deskripsi pengeluaran
+                </label>
+                <input
+                  id={expenseSearchInputId}
+                  data-testid="analytics-expense-search-input"
+                  type="search"
+                  placeholder="Cari pengeluaran"
+                  value={expenseSearchQuery}
+                  onChange={(e) => setExpenseSearchQuery(e.target.value)}
+                  className="h-9 w-full rounded-lg border border-stone-300 bg-white px-3 text-stone-800 placeholder:text-stone-400"
+                />
+              </div>
+              <div>
+                <label htmlFor={expenseCategorySelectId} className="sr-only">
+                  Filter kategori belanja dadakan
+                </label>
+                <select
+                  id={expenseCategorySelectId}
+                  data-testid="analytics-expense-category-select"
+                  value={expenseCategoryFilter}
+                  onChange={(e) =>
+                    setExpenseCategoryFilter(e.target.value as ExpenseCategory | 'ALL')
+                  }
+                  className="h-9 rounded-lg border border-stone-300 bg-white px-3 font-medium text-stone-800"
+                >
+                  <option value="ALL">Semua Kategori</option>
+                  {EXPENSE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {EXPENSE_CATEGORY_LABELS[cat] ?? cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {hasExpenseFilter && (
+                <button
+                  type="button"
+                  data-testid="analytics-expense-filter-reset"
+                  onClick={() => {
+                    setExpenseCategoryFilter('ALL');
+                    setExpenseSearchQuery('');
+                  }}
+                  className="h-9 rounded-lg border border-stone-300 bg-white px-3 font-medium text-stone-700 hover:bg-stone-100"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          }
+        />
       </div>
     </section>
   );

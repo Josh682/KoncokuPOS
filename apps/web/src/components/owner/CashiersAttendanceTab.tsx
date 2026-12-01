@@ -1,4 +1,6 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { PlusIcon, XIcon } from '../common/Icons';
+import { TableSkeletonRows } from '../common/Skeleton';
 import {
   AdminCreateUserSchema,
   AdminUpdateUserSchema,
@@ -128,11 +130,11 @@ export const CashierModal: React.FC<CashierModalProps> = ({
       {...dialogProps}
       aria-labelledby={titleId}
       data-testid="cashier-form-dialog"
-      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-3xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:flex-col max-h-[90dvh] overflow-hidden"
+      className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:flex-col max-h-[90dvh] overflow-hidden"
     >
       <div className="flex max-h-[90dvh] flex-col overflow-hidden">
         <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-6 py-4">
-          <h2 id={titleId} className="text-base font-black text-stone-900">
+          <h2 id={titleId} className="text-base font-semibold text-stone-900">
             {editingUser ? 'Edit Akun Kasir' : 'Tambah Akun Kasir Baru'}
           </h2>
           <button
@@ -142,7 +144,7 @@ export const CashierModal: React.FC<CashierModalProps> = ({
             aria-label="Tutup modal akun kasir"
             className="rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-stone-100"
           >
-            ✕
+            <XIcon className="h-3.5 w-3.5" />
           </button>
         </div>
 
@@ -354,11 +356,11 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
   };
 
   return (
-    <div className="space-y-6" data-testid="owner-cashiers-section">
+    <div className="space-y-6 unslop-enter" data-testid="owner-cashiers-section">
       {notice && (
         <div
           role="status"
-          className="rounded-2xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-bold text-emerald-800"
+          className="rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-3 text-xs font-medium text-[#0d4715]"
         >
           {notice}
         </div>
@@ -367,7 +369,7 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
       {errorMsg && (
         <div
           role="alert"
-          className="rounded-2xl border border-red-200 bg-red-50 px-4 py-3 text-xs font-bold text-red-700"
+          className="rounded-xl border border-rose-200 bg-rose-50 px-4 py-3 text-xs font-medium text-rose-700"
         >
           {errorMsg}
         </div>
@@ -375,17 +377,17 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
 
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6">
         {/* Panel 1: CRUD Akun Kasir */}
-        <section className="xl:col-span-6 rounded-3xl border border-stone-200 bg-white shadow-sm overflow-hidden owner-panel-containment">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-5">
+        <section className="xl:col-span-6 rounded-2xl border border-stone-200 bg-white shadow-card overflow-hidden owner-panel-containment">
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-[#FDFBF7] px-5 py-4">
             <div>
               <h2
                 id={usersTitleId}
-                className="text-sm font-black text-stone-900 uppercase tracking-wider"
+                className="text-sm font-semibold text-stone-900"
               >
                 Manajemen Akun Kasir
               </h2>
-              <p className="mt-0.5 text-xs text-stone-600">
-                Tambah, ubah PIN 4-digit, atau nonaktifkan akun kasir (Owner-only).
+              <p className="mt-0.5 text-xs text-stone-500">
+                Tambah, ubah PIN 4-digit, atau nonaktifkan akun kasir.
               </p>
             </div>
             <button
@@ -396,9 +398,10 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                 setModalKey((k) => k + 1);
                 setIsModalOpen(true);
               }}
-              className="rounded-xl bg-amber-600 px-3.5 py-2 text-xs font-bold text-white shadow-sm hover:bg-amber-700 active:scale-95 transition-all"
+              className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0d4715] px-3.5 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
             >
-              ＋ Tambah Kasir
+              <PlusIcon className="h-4 w-4 shrink-0" />
+              <span>Tambah Kasir</span>
             </button>
           </div>
 
@@ -409,21 +412,17 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
             className="overflow-x-auto max-h-[460px]"
           >
             <table className="w-full min-w-[540px] border-collapse text-left text-xs">
-              <thead className="sticky top-0 z-10 bg-stone-50 border-b border-stone-200">
-                <tr className="font-bold text-stone-600 uppercase">
-                  <th scope="col" className="py-3 px-4 bg-stone-50">Nama &amp; Username</th>
-                  <th scope="col" className="py-3 px-4 bg-stone-50 text-center">Status</th>
-                  <th scope="col" className="py-3 px-4 bg-stone-50">Login Terakhir</th>
-                  <th scope="col" className="py-3 px-4 bg-stone-50 text-center">Aksi</th>
+              <thead className="sticky top-0 z-10 bg-[#FAF8F4] border-b border-stone-200">
+                <tr className="font-medium text-stone-600">
+                  <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4]">Nama &amp; Username</th>
+                  <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4] text-center">Status</th>
+                  <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4]">Login Terakhir</th>
+                  <th scope="col" className="py-3 px-4 font-medium bg-[#FAF8F4] text-center">Aksi</th>
                 </tr>
               </thead>
-              <tbody className="divide-y divide-stone-100">
-                {isLoading ? (
-                  <tr>
-                    <td colSpan={4} className="py-8 text-center text-stone-500">
-                      Memuat daftar kasir...
-                    </td>
-                  </tr>
+              <tbody className="divide-y divide-stone-200/60">
+                {isLoading && users.length === 0 ? (
+                  <TableSkeletonRows rows={4} columns={4} />
                 ) : users.length === 0 ? (
                   <tr>
                     <td colSpan={4} className="py-8 text-center text-stone-500">
@@ -496,16 +495,16 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
         </section>
 
         {/* Panel 2: Laporan Absensi Login Kasir */}
-        <section className="xl:col-span-6 rounded-3xl border border-stone-200 bg-white shadow-sm overflow-hidden owner-panel-containment">
-          <div className="border-b border-stone-100 p-5 space-y-3">
+        <section className="xl:col-span-6 rounded-2xl border border-stone-200 bg-white shadow-card overflow-hidden owner-panel-containment">
+          <div className="border-b border-stone-200 bg-[#FDFBF7] px-5 py-4 space-y-3">
             <div>
               <h2
                 id={attendanceTitleId}
-                className="text-sm font-black text-stone-900 uppercase tracking-wider"
+                className="text-sm font-semibold text-stone-900"
               >
                 Laporan Absensi Login &amp; Logout Kasir
               </h2>
-              <p className="mt-0.5 text-xs text-stone-600">
+              <p className="mt-0.5 text-xs text-stone-500">
                 Tercatat otomatis di server setiap kali akun kasir login dan logout.
               </p>
             </div>
@@ -516,7 +515,7 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                 aria-label="Tanggal awal absensi"
                 value={attFromDate}
                 onChange={(e) => setAttFromDate(e.target.value)}
-                className="rounded-xl border border-stone-300 px-2.5 py-1.5 font-medium text-stone-800"
+                className="h-9 rounded-lg border border-stone-300 bg-white px-2.5 font-mono text-stone-800"
               />
               <span className="text-stone-400">s/d</span>
               <input
@@ -524,13 +523,13 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                 aria-label="Tanggal akhir absensi"
                 value={attToDate}
                 onChange={(e) => setAttToDate(e.target.value)}
-                className="rounded-xl border border-stone-300 px-2.5 py-1.5 font-medium text-stone-800"
+                className="h-9 rounded-lg border border-stone-300 bg-white px-2.5 font-mono text-stone-800"
               />
               <select
                 aria-label="Filter nama kasir"
                 value={attUserId}
                 onChange={(e) => setAttUserId(e.target.value)}
-                className="rounded-xl border border-stone-300 px-2.5 py-1.5 font-medium text-stone-800"
+                className="h-9 rounded-lg border border-stone-300 bg-white px-2.5 font-medium text-stone-800"
               >
                 <option value="">Semua Kasir</option>
                 {users.map((u) => (
@@ -543,7 +542,7 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                 type="button"
                 data-testid="filter-attendance-button"
                 onClick={applyAttendanceFilter}
-                className="rounded-xl bg-stone-900 px-3.5 py-1.5 font-bold text-white hover:bg-stone-800"
+                className="h-9 rounded-lg bg-stone-900 px-3.5 font-medium text-white hover:bg-stone-800 active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
               >
                 Filter
               </button>

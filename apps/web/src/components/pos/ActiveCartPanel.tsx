@@ -194,7 +194,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
       <div className="shrink-0 border-b border-stone-100 pb-2.5">
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <h2 className="text-sm font-black tracking-tight text-stone-900 uppercase">
+            <h2 className="text-sm font-semibold tracking-tight text-stone-900 uppercase">
               Keranjang
             </h2>
             <span className="rounded-full bg-stone-900 px-2 py-0.5 text-[11px] font-bold text-white">
@@ -207,7 +207,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
               type="button"
               data-testid="open-custom-menu-button"
               onClick={() => onOpenCustomMenu?.()}
-              className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 active:scale-95 transition-all"
+              className="flex items-center gap-1 rounded-lg border border-amber-500/40 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
               title="Tambah menu custom sementara untuk 1 keranjang aktif"
             >
               <span>+ Menu Custom</span>
@@ -272,7 +272,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                     {item.isCustom && (
                       <span
                         data-testid={`custom-badge-${item.id}`}
-                        className="shrink-0 rounded bg-amber-600 px-1.5 py-0.5 text-[9px] font-black uppercase text-white"
+                        className="shrink-0 rounded bg-amber-600 px-1.5 py-0.5 text-[9px] font-semibold uppercase text-white"
                       >
                         CUSTOM
                       </span>
@@ -421,7 +421,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                   aria-pressed={active}
                   disabled={isKompeni}
                   onClick={() => setOrderType(opt.value)}
-                  className={`flex items-center justify-center rounded-lg py-1.5 text-xs font-bold transition-all ${
+                  className={`flex items-center justify-center rounded-lg py-1.5 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop ${
                     isKompeni
                       ? 'cursor-not-allowed text-stone-400'
                       : active
@@ -446,7 +446,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                   data-testid={`membership-${opt.value}`}
                   aria-pressed={active}
                   onClick={() => setCustomerMembership(opt.value)}
-                  className={`rounded-lg px-2 py-1 text-left transition-all ${
+                  className={`rounded-lg px-2 py-1 text-left transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop ${
                     active
                       ? opt.value === 'KOMPENI'
                         ? 'bg-[#5C3D28] text-white shadow-xs'
@@ -454,7 +454,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                       : 'text-stone-600 hover:text-stone-900'
                   }`}
                 >
-                  <div className="text-[11px] font-extrabold leading-tight">{opt.label}</div>
+                  <div className="text-[11px] font-semibold leading-tight">{opt.label}</div>
                   <div className={`text-[9px] leading-tight ${active ? 'text-white/85' : 'text-stone-500'}`}>
                     {opt.hint}
                   </div>
@@ -512,7 +512,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                         <div className="font-mono text-[10px] text-stone-600">{cust.phone}</div>
                       </div>
                       <span
-                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
+                        className={`shrink-0 rounded px-1.5 py-0.5 text-[9px] font-semibold ${
                           cust.membership_type === 'KOMPENI'
                             ? 'bg-coffee-100 text-coffee-800'
                             : 'bg-amber-100 text-amber-800'
@@ -571,7 +571,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                 setIsTempo(!isTempo);
                 resetError();
               }}
-              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition-all ${
+              className={`flex w-full items-center justify-between rounded-xl border px-3 py-2 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop ${
                 isKonco
                   ? 'cursor-not-allowed border-stone-200 bg-stone-100 text-stone-400 opacity-60'
                   : isTempo
@@ -697,7 +697,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                     setPaymentMethod(method);
                     resetError();
                   }}
-                  className={`rounded-lg py-1.5 text-xs font-bold transition-all ${
+                  className={`rounded-lg py-1.5 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop ${
                     isSelected
                       ? 'bg-[#0d4715] text-white shadow-sm ring-1 ring-[#0d4715]'
                       : 'bg-stone-100 text-stone-700 hover:bg-stone-200'
@@ -744,7 +744,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                     type="button"
                     data-testid="cash-preset-exact"
                     onClick={() => setCashReceived(totalAmount)}
-                    className="shrink-0 rounded-lg border border-coffee-300 bg-white px-2.5 py-1 text-[11px] font-bold text-coffee-800 hover:bg-coffee-50 active:scale-95 transition-all"
+                    className="shrink-0 rounded-lg border border-coffee-300 bg-white px-2.5 py-1 text-[11px] font-bold text-coffee-800 hover:bg-coffee-50 active:scale-95 transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop"
                   >
                     Uang Pas
                   </button>
@@ -789,7 +789,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
                 placeholder="4829"
                 aria-invalid={qrisShowError ? 'true' : 'false'}
                 aria-describedby={qrisShowError ? `${qrisHintId} ${qrisErrorId}` : qrisHintId}
-                className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-center font-mono text-sm font-extrabold tracking-[0.35em] text-stone-900 placeholder-stone-400 focus:outline-none ${
+                className={`w-full rounded-lg border bg-white px-2.5 py-1.5 text-center font-mono text-sm font-semibold tracking-[0.35em] text-stone-900 placeholder-stone-400 focus:outline-none ${
                   qrisShowError
                     ? 'border-red-500 focus:border-red-600'
                     : 'border-stone-300 focus:border-stone-900'
@@ -868,7 +868,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
             <span className="text-xs font-bold text-stone-600 uppercase">Total Tagihan</span>
             <span
               data-testid="total-amount-display"
-              className="text-lg font-black tabular-nums text-stone-900"
+              className="text-lg font-semibold tabular-nums text-stone-900"
             >
               {formatRupiah(totalAmount)}
             </span>
@@ -879,7 +879,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
             data-testid="submit-checkout-button"
             disabled={!canCheckout || isSubmitting}
             onClick={handleCheckout}
-            className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white shadow-md hover:bg-emerald-700 active:scale-[0.99] transition-all disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
+            className="w-full rounded-xl bg-emerald-600 py-2.5 text-xs font-bold text-white shadow-md hover:bg-emerald-700 active:scale-[0.99] transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop disabled:opacity-40 disabled:cursor-not-allowed flex items-center justify-center gap-2"
           >
           {isSubmitting ? (
             <>

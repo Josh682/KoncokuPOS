@@ -95,13 +95,13 @@ export const ProductCard: React.FC<ProductCardProps> = ({
           handleClick();
         }
       }}
-      className={`relative flex flex-col justify-between rounded-xl border bg-white p-3 shadow-sm transition-all select-none
+      className={`relative flex flex-col justify-between rounded-xl border bg-white p-3 shadow-card transition-[border-color,background-color,transform] duration-150 ease-unslop select-none
         ${
           isCardDisabled
             ? 'opacity-50 cursor-not-allowed border-stone-200 bg-stone-50'
             : isMaxInCart
               ? 'border-amber-300 ring-1 ring-amber-300 cursor-not-allowed'
-              : 'hover:border-stone-400 hover:shadow-md active:scale-[0.98] cursor-pointer border-stone-200'
+              : 'hover:border-stone-400 active:scale-[0.98] cursor-pointer border-stone-200'
         }
       `}
     >
@@ -124,7 +124,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {hasDiscount && promoBadgeText && (
           <span
             data-testid={`discount-badge-${product.id}`}
-            className="absolute top-1.5 left-1.5 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow"
+            className="absolute top-1.5 left-1.5 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-semibold text-white shadow"
           >
             PROMO {promoBadgeText}
           </span>
@@ -158,7 +158,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               </span>
               <span
                 data-testid={`discounted-price-${product.id}`}
-                className="text-sm font-extrabold text-amber-700 tabular-nums"
+                className="text-sm font-semibold text-amber-700 tabular-nums"
               >
                 {formatRupiah(discountResolution.effectiveSellPrice)}
               </span>

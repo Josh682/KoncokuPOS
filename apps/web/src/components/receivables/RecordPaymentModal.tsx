@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from 'react';
+import { XIcon } from '../common/Icons';
 import {
   formatIndonesianDate,
   formatRupiah,
@@ -84,12 +85,12 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
         if (e.target === e.currentTarget && !isSubmitting) onClose();
       }}
     >
-      <div className="w-full max-w-md overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-2xl">
+      <div className="w-full max-w-md overflow-hidden rounded-2xl border border-stone-200 bg-white shadow-float">
         {/* Header */}
-        <div className="flex items-center justify-between bg-[#0d4715] px-6 py-4 text-white">
+        <div className="flex items-center justify-between border-b border-stone-200 bg-[#FDFBF7] px-6 py-4">
           <div>
-            <h2 className="text-base font-black tracking-tight">Catat Pembayaran Piutang</h2>
-            <p className="mt-0.5 text-xs text-white/80 font-mono">
+            <h2 className="text-base font-semibold text-stone-900">Catat Pembayaran Piutang</h2>
+            <p className="mt-0.5 text-xs text-stone-500 font-mono">
               {receivable.invoice_number} • {receivable.customer_name}
             </p>
           </div>
@@ -97,24 +98,25 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
             type="button"
             onClick={onClose}
             disabled={isSubmitting}
-            className="rounded-lg p-1 text-white/80 hover:bg-white/15 hover:text-white"
+            aria-label="Tutup form pembayaran"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 hover:text-stone-900"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
         <form onSubmit={handleSubmit} className="p-6 space-y-4">
           {/* Summary Box */}
-          <div className="flex items-center justify-between rounded-2xl border border-[#DFCFC0] bg-[#F6F1E7] px-4 py-3 text-xs">
+          <div className="flex items-center justify-between rounded-xl border border-stone-200 bg-[#FAF8F4] px-4 py-3 text-xs">
             <div>
-              <div className="text-[11px] font-bold uppercase tracking-wider text-[#5C3D28]">
+              <div className="text-xs font-medium text-stone-700">
                 Sisa Tagihan Saat Ini
               </div>
-              <div className="text-[11px] text-stone-600 mt-0.5">
+              <div className="text-xs text-stone-500 mt-0.5">
                 Jatuh Tempo: {formatIndonesianDate(receivable.due_date)}
               </div>
             </div>
-            <div className="text-lg font-black tabular-nums text-[#2B1B12]">
+            <div className="font-mono text-lg font-semibold tabular-nums text-stone-900">
               {formatRupiah(remaining)}
             </div>
           </div>
@@ -204,7 +206,7 @@ export const RecordPaymentModal: React.FC<RecordPaymentModalProps> = ({
                     aria-pressed={selected}
                     disabled={isSubmitting}
                     onClick={() => setPaymentMethod(m.id)}
-                    className={`rounded-xl border py-2.5 text-xs font-bold transition-all ${
+                    className={`rounded-xl border py-2.5 text-xs font-bold transition-[background-color,border-color,color,opacity,transform] duration-150 ease-unslop ${
                       selected
                         ? 'border-[#0d4715] bg-[#0d4715] text-white shadow-sm'
                         : 'border-stone-300 bg-stone-50 text-stone-700 hover:bg-stone-100'

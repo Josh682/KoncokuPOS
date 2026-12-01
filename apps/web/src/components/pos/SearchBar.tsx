@@ -1,12 +1,11 @@
 import React, { useState, useEffect, useRef } from 'react';
+import { SearchIcon, XIcon } from '../common/Icons';
 
 interface SearchBarProps {
   onSearchChange: (query: string) => void;
 }
 
-export const SearchBar: React.FC<SearchBarProps> = ({
-  onSearchChange,
-}) => {
+export const SearchBar: React.FC<SearchBarProps> = ({ onSearchChange }) => {
   const [inputValue, setInputValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -56,20 +55,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
     <div className="flex w-full items-center gap-3">
       {/* Search Input Container */}
       <div className="relative flex-grow">
-        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-stone-600">
-          <svg
-            className="h-4 w-4"
-            fill="none"
-            viewBox="0 0 24 24"
-            stroke="currentColor"
-            strokeWidth={2}
-          >
-            <path
-              strokeLinecap="round"
-              strokeLinejoin="round"
-              d="M21 21l-6-6m2-5a7 7 0 11-14 0 7 7 0 0114 0z"
-            />
-          </svg>
+        <div className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3 text-stone-500">
+          <SearchIcon className="h-4 w-4" />
         </div>
 
         <input
@@ -79,7 +66,7 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
           placeholder="Cari menu"
-          className="w-full rounded-xl border border-stone-200 bg-white py-2 pl-9 pr-14 text-sm text-stone-900 placeholder-stone-500 shadow-sm transition-all focus:border-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-900"
+          className="h-10 w-full rounded-lg border border-stone-300 bg-white pl-9 pr-12 text-sm text-stone-900 placeholder:text-stone-400 shadow-xs transition-[border-color] duration-150 ease-unslop"
         />
 
         {/* Clear or Shortcut badge */}
@@ -91,14 +78,13 @@ export const SearchBar: React.FC<SearchBarProps> = ({
                 setInputValue('');
                 inputRef.current?.focus();
               }}
-              className="rounded p-1 text-stone-600 hover:text-stone-900"
+              aria-label="Hapus pencarian"
+              className="flex h-7 w-7 items-center justify-center rounded-md text-stone-500 hover:bg-stone-100 hover:text-stone-900"
             >
-              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M6 18L18 6M6 6l12 12" />
-              </svg>
+              <XIcon className="h-4 w-4" />
             </button>
           ) : (
-            <kbd className="hidden sm:inline-flex items-center rounded border border-stone-200 bg-stone-50 px-1.5 py-0.5 text-[10px] font-mono text-stone-600">
+            <kbd className="hidden sm:inline-flex items-center rounded border border-stone-200 bg-[#FAF8F4] px-1.5 py-0.5 text-[11px] font-mono text-stone-500">
               /
             </kbd>
           )}

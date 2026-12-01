@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
+import { XIcon } from '../common/Icons';
 import {
   CreateExpenseSchema,
   generateUUIDv7,
@@ -227,7 +228,7 @@ export function ExpenseModal({
     >
       <div className="flex max-h-[90dvh] flex-col overflow-hidden">
         <div className="flex shrink-0 items-center justify-between border-b border-[#0a3810] bg-[#0d4715] px-5 py-4 text-white">
-          <h2 id={titleId} className="text-lg font-extrabold text-white">
+          <h2 id={titleId} className="text-lg font-semibold text-white">
             Belanja / Pengeluaran Mendadak
           </h2>
           <button
@@ -237,7 +238,7 @@ export function ExpenseModal({
             aria-label="Tutup modal belanja mendadak"
             className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 disabled:opacity-50"
           >
-            ✕
+            <XIcon className="h-4 w-4" />
           </button>
         </div>
 
@@ -382,7 +383,7 @@ export function ExpenseModal({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="min-h-[44px] rounded-xl bg-[#ed7a32] px-5 text-xs font-extrabold text-white shadow-sm hover:bg-[#d66620] disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-[#ed7a32] px-5 text-xs font-semibold text-white shadow-sm hover:bg-[#d66620] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSubmitting ? 'Menyimpan...' : 'Simpan Pengeluaran'}
               </button>
@@ -396,7 +397,7 @@ export function ExpenseModal({
             >
             <div className="mb-3 flex shrink-0 items-center justify-between border-b border-stone-200 pb-2">
               <div>
-                <h3 className="text-xs font-extrabold uppercase tracking-wider text-stone-700">
+                <h3 className="text-xs font-semibold uppercase tracking-wider text-stone-700">
                   Belanja Hari Ini
                 </h3>
                 <p className="text-[11px] font-bold tabular-nums text-amber-700">
@@ -432,11 +433,11 @@ export function ExpenseModal({
                 return (
                   <li
                     key={exp.id}
-                    className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs shadow-2xs"
+                    className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs shadow-xs"
                   >
                     <div className="flex items-start justify-between gap-2">
                       <span className="min-w-0 break-words font-semibold text-stone-800">{exp.description}</span>
-                      <span className="shrink-0 font-extrabold tabular-nums text-stone-900">
+                      <span className="shrink-0 font-semibold tabular-nums text-stone-900">
                         {formatRupiah(exp.amount)}
                       </span>
                     </div>

@@ -20,31 +20,34 @@ export const ReceivablesPage: React.FC<ReceivablesPageProps> = ({ initialData = 
   return (
     <div
       data-testid="receivables-page"
-      className="h-screen max-h-screen overflow-hidden bg-[#F4F0E8] font-sans text-stone-900 flex flex-col"
+      className="flex h-[100dvh] w-full flex-col overflow-hidden bg-[#F7F4EE] font-sans text-stone-900"
     >
+      <a href="#receivables-main" className="skip-link">
+        Lewati ke konten utama
+      </a>
       {!isLoggedIn && <LoginModal />}
 
       {/* Top Navbar */}
-      <header className="flex-shrink-0 z-30 flex flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-white px-6 py-3 shadow-xs">
+      <header className="z-30 flex flex-shrink-0 flex-wrap items-center justify-between gap-3 border-b border-stone-200 bg-[#FDFBF7] px-6 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <BrandLogo className="h-9 w-auto object-contain" />
+          <BrandLogo className="h-8 w-auto object-contain" />
           <div className="border-l border-stone-200 pl-3">
-            <h1 className="text-sm font-black tracking-tight text-stone-900 leading-none uppercase">
+            <h1 className="text-sm font-semibold text-stone-900 leading-tight">
               Piutang
             </h1>
-            <span className="text-[11px] font-medium text-stone-600">
+            <p className="text-xs text-stone-500">
               Daftar Nota Penjualan Tempo &amp; Pencatatan Pembayaran
-            </span>
+            </p>
           </div>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2.5">
+        <nav aria-label="Navigasi Kasir" className="flex flex-wrap items-center gap-2">
           <button
             type="button"
             data-testid="receivables-current-button"
             aria-current="page"
             onClick={() => navigateTo('/piutang')}
-            className="flex items-center rounded-xl border border-stone-300 bg-stone-200/80 px-3 py-1.5 text-xs font-bold text-stone-900 shadow-xs"
+            className="inline-flex h-9 items-center rounded-lg border border-stone-300 bg-[#EFE9DF] px-3 text-xs font-medium text-stone-900"
           >
             <span>Piutang</span>
           </button>
@@ -53,7 +56,7 @@ export const ReceivablesPage: React.FC<ReceivablesPageProps> = ({ initialData = 
             type="button"
             data-testid="receivables-to-history-button"
             onClick={() => navigateTo('/history')}
-            className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 active:scale-95 transition-all shadow-xs"
+            className="inline-flex h-9 items-center rounded-lg border border-stone-200 bg-white px-3 text-xs font-medium text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-[0.98] transition-[background-color,color,transform] duration-150 ease-unslop"
           >
             <span>Riwayat &amp; Antrean</span>
           </button>
@@ -62,25 +65,27 @@ export const ReceivablesPage: React.FC<ReceivablesPageProps> = ({ initialData = 
             type="button"
             data-testid="receivables-back-to-pos-button"
             onClick={() => navigateTo('/')}
-            className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-stone-800 active:scale-95 transition-all"
+            className="inline-flex h-9 items-center gap-1.5 rounded-lg bg-[#0d4715] px-4 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop"
           >
             <span>Kembali ke Layar Kasir</span>
           </button>
 
-          <div className="text-right border-l border-stone-200 pl-3">
-            <div className="text-xs font-bold text-stone-900">
+          <div className="border-l border-stone-200 pl-3 text-right">
+            <div className="text-xs font-medium text-stone-900">
               {user?.username || user?.name || 'kasir'}
             </div>
-            <div className="text-[10px] text-coffee-700 font-mono font-semibold">
+            <div className="font-mono text-[11px] text-stone-500">
               {user?.role || 'CASHIER'}
             </div>
           </div>
-        </div>
+        </nav>
       </header>
 
       {/* Main Content */}
-      <main className="flex-1 min-h-0 overflow-y-auto p-6 max-w-7xl w-full mx-auto">
-        <ReceivablesView initialData={initialData} />
+      <main id="receivables-main" className="flex-1 min-h-0 overflow-y-auto px-4 py-6 sm:px-6">
+        <div className="mx-auto w-full max-w-[1440px] unslop-enter">
+          <ReceivablesView initialData={initialData} />
+        </div>
       </main>
     </div>
   );
