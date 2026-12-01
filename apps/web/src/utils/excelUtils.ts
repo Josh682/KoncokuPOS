@@ -465,16 +465,16 @@ export async function downloadMenuTemplateXlsx(): Promise<void> {
 }
 
 export type RawExportExcelRecord = Record<
-  | 'Tanggal & Waktu Transaksi'
+  | 'Tanggal dan Waktu Transaksi'
   | 'SKU'
   | 'Nama Item'
   | 'Jumlah Penjualan (Qty)'
   | 'Jumlah Penjualan (Rp)'
-  | 'Jumlah HPP (Rp)'
-  | 'Net Margin (Rp)'
+  | 'Jumlah HPP'
+  | 'Net Margin'
   | 'Nama Pelanggan'
   | 'Membership Type'
-  | 'Transaction-ID',
+  | 'Transaction ID',
   string | number
 >;
 
@@ -483,16 +483,16 @@ export type RawExportExcelRecord = Record<
  */
 export function buildRawSalesExportSheetObjects(rows: RawExportRow[]): RawExportExcelRecord[] {
   return rows.map((row) => ({
-    'Tanggal & Waktu Transaksi': row.transaction_datetime,
+    'Tanggal dan Waktu Transaksi': row.transaction_datetime,
     SKU: row.sku,
     'Nama Item': row.item_name,
     'Jumlah Penjualan (Qty)': row.qty,
     'Jumlah Penjualan (Rp)': row.sales_amount,
-    'Jumlah HPP (Rp)': row.hpp_amount,
-    'Net Margin (Rp)': row.net_margin,
+    'Jumlah HPP': row.hpp_amount,
+    'Net Margin': row.net_margin,
     'Nama Pelanggan': row.customer_name,
     'Membership Type': row.membership_type,
-    'Transaction-ID': row.transaction_id,
+    'Transaction ID': row.transaction_id,
   }));
 }
 

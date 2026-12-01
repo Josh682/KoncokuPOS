@@ -84,6 +84,17 @@ export function todayWibDateStr(nowMs = Date.now()): string {
   return `${y}-${m}-${day}`;
 }
 
+/** Returns Unix ms for 00:00:00.000 WIB on the 1st of the WIB month containing `nowMs`. */
+export function getWibMonthStartMs(nowMs = Date.now()): number {
+  const d = new Date(nowMs + WIB_OFFSET_MS);
+  return Date.UTC(d.getUTCFullYear(), d.getUTCMonth(), 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
+}
+
+/** Checks whether `timestampMs` falls on the same WIB calendar date as `referenceMs`. */
+export function isSameWibDay(timestampMs: number, referenceMs = Date.now()): boolean {
+  return todayWibDateStr(timestampMs) === todayWibDateStr(referenceMs);
+}
+
 /** Formats Unix ms timestamp cleanly in Asia/Jakarta time. */
 export function formatWibTimestamp(ms: number): string {
   return new Date(ms).toLocaleString('id-ID', {
@@ -93,6 +104,16 @@ export function formatWibTimestamp(ms: number): string {
     year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+  });
+}
+
+/** Formats time only (HH:mm) cleanly in Asia/Jakarta time. */
+export function formatWibTime(ms: number, includeSeconds = false): string {
+  return new Date(ms).toLocaleTimeString('id-ID', {
+    timeZone: 'Asia/Jakarta',
+    hour: '2-digit',
+    minute: '2-digit',
+    ...(includeSeconds ? { second: '2-digit' } : {}),
   });
 }
 

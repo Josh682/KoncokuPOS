@@ -187,7 +187,13 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
                       </div>
 
                       <div className="mt-1 text-[11px] text-stone-600 space-x-2">
-                        <span>{new Date(tx.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit' })}</span>
+                        <span>
+                          {new Date(tx.created_at).toLocaleTimeString('id-ID', {
+                            timeZone: 'Asia/Jakarta',
+                            hour: '2-digit',
+                            minute: '2-digit',
+                          })}
+                        </span>
                         <span>•</span>
                         <span>{tx.items_count} item</span>
                         <span>•</span>

@@ -7,6 +7,13 @@ import {
 import { posRepository } from '../services/posRepository';
 import { useAuthStore } from '../stores/authStore';
 import { isAbortError } from '../utils/async';
+import {
+  dateStrToWibStartMs,
+  formatWibTime,
+  formatWibTimestamp,
+  getWibMonthStartMs,
+  todayWibDateStr,
+} from '../utils/format';
 import { BrandLogo } from '../components/common/BrandLogo';
 import logoGreen from '../assets/LogoTKK.png';
 import { LoginModal } from '../components/pos/LoginModal';
@@ -159,10 +166,9 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
 
   // 2. Log Riwayat Utama (Semua transaksi sesuai filter)
   const completedAuditLog = useMemo(() => {
-    const now = new Date();
-    const startOfToday = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    const sevenDaysAgo = startOfToday - 6 * 86400000;
-    const startOfMonth = new Date(now.getFullYear(), now.getMonth(), 1).getTime();
+    const startOfToday = dateStrToWibStartMs(todayWibDateStr())!;
+    const sevenDaysAgo = startOfToday - 6 * 86_400_000;
+    const startOfMonth = getWibMonthStartMs();
 
     return transactions.filter((tx) => {
       // Status Filter
@@ -457,7 +463,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                           </div>
                           <div className="mt-1 flex flex-wrap items-center gap-x-2 gap-y-0.5 text-[11px] text-stone-600">
                             <span>
-                              Masuk: {new Date(tx.created_at).toLocaleTimeString('id-ID', { hour: '2-digit', minute: '2-digit', second: '2-digit' })}
+                              Masuk: {formatWibTime(tx.created_at, true)}
                             </span>
                             {tx.customer_phone_snapshot && (
                               <span className="font-mono text-stone-500">
@@ -650,10 +656,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                               {tx.invoice_number}
                             </div>
                             <div className="text-[10px] text-stone-600 font-mono">
-                              {new Date(tx.created_at).toLocaleString('id-ID', {
-                                dateStyle: 'short',
-                                timeStyle: 'short',
-                              })}
+                              {formatWibTimestamp(tx.created_at)}
                             </div>
                           </td>
 

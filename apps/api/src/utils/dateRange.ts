@@ -74,7 +74,31 @@ export function startOfWibDay(timestampMs: number): number {
 }
 
 /**
- * Parses `from` & `to` query strings supporting Unix ms timestamps or YYYY-MM-DD / ISO strings.
+ * Parses a YYYY-MM-DD calendar date strictly as 00:00:00.000 WIB (+07:00).
+ * Falls back to standard Date parsing only for full timestamps/ISO strings with time/offset.
+ */
+export function parseWibDateParam(rawValue: string, isEndOfDay: boolean): number | null {
+  const trimmed = rawValue.trim();
+  const numeric = Number(trimmed);
+  if (trimmed !== '' && !Number.isNaN(numeric) && Number.isFinite(numeric)) {
+    return numeric;
+  }
+
+  const ymdMatch = /^(\d{4})-(\d{2})-(\d{2})$/.exec(trimmed);
+  if (ymdMatch) {
+    const year = Number(ymdMatch[1]);
+    const month = Number(ymdMatch[2]);
+    const day = Number(ymdMatch[3]);
+    const startMs = Date.UTC(year, month - 1, day, 0, 0, 0, 0) - WIB_OFFSET_MS;
+    return isEndOfDay ? startMs + DAY_MS - 1 : startMs;
+  }
+
+  const parsedMs = new Date(trimmed).getTime();
+  return Number.isNaN(parsedMs) ? null : parsedMs;
+}
+
+/**
+ * Parses `from` & `to` query strings supporting Unix ms timestamps or YYYY-MM-DD / ISO strings in WIB.
  */
 export function parseDateRangeParams(
   fromQuery?: string,
@@ -86,25 +110,13 @@ export function parseDateRangeParams(
   let to = defaultTo;
 
   if (fromQuery) {
-    const parsedFrom = Number(fromQuery);
-    if (!Number.isNaN(parsedFrom)) {
-      from = parsedFrom;
-    } else {
-      const dateParsed = new Date(fromQuery).getTime();
-      if (!Number.isNaN(dateParsed)) from = dateParsed;
-    }
+    const parsed = parseWibDateParam(fromQuery, false);
+    if (parsed !== null) from = parsed;
   }
 
   if (toQuery) {
-    const parsedTo = Number(toQuery);
-    if (!Number.isNaN(parsedTo)) {
-      to = parsedTo;
-    } else {
-      const dateParsed = new Date(toQuery).getTime();
-      if (!Number.isNaN(dateParsed)) {
-        to = dateParsed + (toQuery.length === 10 ? 86_399_999 : 0);
-      }
-    }
+    const parsed = parseWibDateParam(toQuery, true);
+    if (parsed !== null) to = parsed;
   }
 
   return { from, to };
@@ -230,18 +242,25 @@ export function buildAnalyticsTimeBucketsForRange(
   if (period === 'WEEKLY') {
     const buckets: TimeBucket[] = [];
     const maxDays = 90;
+    const totalDays = Math.floor((rangeEndDay - rangeStartDay) / DAY_MS) + 1;
+    const stepDays = totalDays > maxDays ? Math.ceil(totalDays / maxDays) : 1;
     let cursor = rangeStartDay;
-    let count = 0;
-    while (cursor <= rangeEndDay && count < maxDays) {
-      const end = cursor + DAY_MS - 1;
+    while (cursor <= rangeEndDay) {
+      const chunkEnd = Math.min(safeTo, cursor + stepDays * DAY_MS - 1);
+      const label =
+        stepDays === 1
+          ? formatShortWibDate(cursor)
+          : `${formatShortWibDate(cursor)} - ${formatShortWibDate(chunkEnd)}`;
       buckets.push({
-        bucket_key: formatWibDateKey(cursor),
-        label: formatShortWibDate(cursor),
+        bucket_key:
+          stepDays === 1
+            ? formatWibDateKey(cursor)
+            : `${formatWibDateKey(cursor)}_${formatWibDateKey(chunkEnd)}`,
+        label,
         start_at: Math.max(safeFrom, cursor),
-        end_at: Math.min(safeTo, end),
+        end_at: chunkEnd,
       });
-      cursor += DAY_MS;
-      count += 1;
+      cursor += stepDays * DAY_MS;
     }
     return {
       x_unit: 'DAY',
@@ -253,20 +272,21 @@ export function buildAnalyticsTimeBucketsForRange(
 
   if (period === 'MONTHLY') {
     const buckets: TimeBucket[] = [];
+    const maxWeeks = 54;
+    const totalWeeks = Math.floor((rangeEndDay - rangeStartDay) / (7 * DAY_MS)) + 1;
+    const stepWeeks = totalWeeks > maxWeeks ? Math.ceil(totalWeeks / maxWeeks) : 1;
     let cursor = rangeStartDay;
     let weekIdx = 1;
-    const maxWeeks = 54;
-    while (cursor <= rangeEndDay && weekIdx <= maxWeeks) {
-      const chunkEnd = Math.min(rangeEndDay + DAY_MS - 1, cursor + 7 * DAY_MS - 1);
+    while (cursor <= rangeEndDay) {
+      const chunkEnd = Math.min(safeTo, cursor + stepWeeks * 7 * DAY_MS - 1);
       const bucketStart = Math.max(safeFrom, cursor);
-      const bucketEnd = Math.min(safeTo, chunkEnd);
       buckets.push({
         bucket_key: `W${weekIdx}`,
-        label: `${formatShortWibDate(cursor)} - ${formatShortWibDate(chunkEnd - 1000)}`,
+        label: `${formatShortWibDate(cursor)} - ${formatShortWibDate(chunkEnd)}`,
         start_at: bucketStart,
-        end_at: bucketEnd,
+        end_at: chunkEnd,
       });
-      cursor += 7 * DAY_MS;
+      cursor += stepWeeks * 7 * DAY_MS;
       weekIdx += 1;
     }
     return {
@@ -277,29 +297,38 @@ export function buildAnalyticsTimeBucketsForRange(
     };
   }
 
-  // YEARLY: 1 bucket per WIB calendar month overlapping [safeFrom, safeTo]
+  // YEARLY: 1 bucket (or coalesced multi-month chunk if >36 months) overlapping [safeFrom, safeTo]
   const fromParts = getWibParts(safeFrom);
   const toParts = getWibParts(safeTo);
   const startMonthTotal = fromParts.year * 12 + (fromParts.month - 1);
   const endMonthTotal = toParts.year * 12 + (toParts.month - 1);
   const buckets: TimeBucket[] = [];
   const maxMonths = 36;
+  const totalMonths = endMonthTotal - startMonthTotal + 1;
+  const stepMonths = totalMonths > maxMonths ? Math.ceil(totalMonths / maxMonths) : 1;
 
-  for (
-    let m = startMonthTotal, count = 0;
-    m <= endMonthTotal && count < maxMonths;
-    m += 1, count += 1
-  ) {
-    const year = Math.floor(m / 12);
-    const monthIndex = m % 12;
-    const monthStart = Date.UTC(year, monthIndex, 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
-    const nextMonthStart = Date.UTC(year, monthIndex + 1, 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
+  for (let m = startMonthTotal; m <= endMonthTotal; m += stepMonths) {
+    const startYear = Math.floor(m / 12);
+    const startMonthIdx = m % 12;
+    const endM = Math.min(endMonthTotal, m + stepMonths - 1);
+    const endYear = Math.floor(endM / 12);
+    const endMonthIdx = endM % 12;
+
+    const monthStart = Date.UTC(startYear, startMonthIdx, 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
+    const nextMonthStart = Date.UTC(endYear, endMonthIdx + 1, 1, 0, 0, 0, 0) - WIB_OFFSET_MS;
     const monthEnd = nextMonthStart - 1;
-    const month1To12 = monthIndex + 1;
+    const startMonth1To12 = startMonthIdx + 1;
+    const endMonth1To12 = endMonthIdx + 1;
 
     buckets.push({
-      bucket_key: `${year}-${pad2(month1To12)}`,
-      label: formatShortWibMonth(year, month1To12),
+      bucket_key:
+        stepMonths === 1
+          ? `${startYear}-${pad2(startMonth1To12)}`
+          : `${startYear}-${pad2(startMonth1To12)}_${endYear}-${pad2(endMonth1To12)}`,
+      label:
+        stepMonths === 1
+          ? formatShortWibMonth(startYear, startMonth1To12)
+          : `${formatShortWibMonth(startYear, startMonth1To12)} - ${formatShortWibMonth(endYear, endMonth1To12)}`,
       start_at: Math.max(safeFrom, monthStart),
       end_at: Math.min(safeTo, monthEnd),
     });

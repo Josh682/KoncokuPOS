@@ -7,7 +7,14 @@ import {
   type PaymentMethod,
 } from '@koncoku/shared';
 import { posRepository, type IPosRepository } from '../../services/posRepository';
-import { formatRupiah } from '../../utils/format';
+import {
+  dateStrToWibEndMs,
+  dateStrToWibStartMs,
+  formatRupiah,
+  formatWibTime,
+  isSameWibDay,
+  todayWibDateStr,
+} from '../../utils/format';
 
 export interface ExpenseModalProps {
   isOpen: boolean;
@@ -35,15 +42,6 @@ const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
   SUPPLIES: 'Bahan Baku & Stok',
   OTHER: 'Keperluan Lainnya',
 };
-
-function isSameLocalDay(timestampMs: number, referenceDate: Date = new Date()): boolean {
-  const target = new Date(timestampMs);
-  return (
-    target.getFullYear() === referenceDate.getFullYear() &&
-    target.getMonth() === referenceDate.getMonth() &&
-    target.getDate() === referenceDate.getDate()
-  );
-}
 
 export function ExpenseModal({
   isOpen,
@@ -84,9 +82,9 @@ export function ExpenseModal({
     setIsLoadingList(true);
     setListError(null);
     try {
-      const now = new Date();
-      const start = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 0, 0, 0, 0).getTime();
-      const end = new Date(now.getFullYear(), now.getMonth(), now.getDate(), 23, 59, 59, 999).getTime();
+      const todayKey = todayWibDateStr();
+      const start = dateStrToWibStartMs(todayKey)!;
+      const end = dateStrToWibEndMs(todayKey)!;
       const res = await repository.getExpenses(start, end);
       setTodayExpenses(res.expenses);
       setTodayTotal(res.total_amount);
@@ -195,7 +193,7 @@ export function ExpenseModal({
   };
 
   const handleVoidExpense = async (expense: ExpenseEntity) => {
-    if (!repository.voidExpense || voidingId || !isSameLocalDay(expense.created_at)) {
+    if (!repository.voidExpense || voidingId || !isSameWibDay(expense.created_at)) {
       return;
     }
     setVoidingId(expense.id);
@@ -429,7 +427,7 @@ export function ExpenseModal({
 
             <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
               {todayExpenses.map((exp) => {
-                const canVoidToday = Boolean(repository.voidExpense) && isSameLocalDay(exp.created_at);
+                const canVoidToday = Boolean(repository.voidExpense) && isSameWibDay(exp.created_at);
                 const isVoiding = voidingId === exp.id;
                 return (
                   <li
@@ -445,10 +443,7 @@ export function ExpenseModal({
                     <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-stone-600">
                       <span className="truncate">
                         {CATEGORY_LABELS[exp.category]} • {exp.payment_method} •{' '}
-                        {new Date(exp.created_at).toLocaleTimeString('id-ID', {
-                          hour: '2-digit',
-                          minute: '2-digit',
-                        })}
+                        {formatWibTime(exp.created_at)}
                       </span>
                       {canVoidToday && (
                         <button

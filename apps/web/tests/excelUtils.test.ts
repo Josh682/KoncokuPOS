@@ -209,28 +209,28 @@ describe('Stage 10 Excel Utilities (Menu Bulk Import & Raw Sales Export)', () =>
 
       expect(sheetRows).toHaveLength(1);
       expect(Object.keys(sheetRows[0]!)).toEqual([
-        'Tanggal & Waktu Transaksi',
+        'Tanggal dan Waktu Transaksi',
         'SKU',
         'Nama Item',
         'Jumlah Penjualan (Qty)',
         'Jumlah Penjualan (Rp)',
-        'Jumlah HPP (Rp)',
-        'Net Margin (Rp)',
+        'Jumlah HPP',
+        'Net Margin',
         'Nama Pelanggan',
         'Membership Type',
-        'Transaction-ID',
+        'Transaction ID',
       ]);
       expect(sheetRows[0]).toEqual({
-        'Tanggal & Waktu Transaksi': '2026-11-15 10:30:00 WIB',
+        'Tanggal dan Waktu Transaksi': '2026-11-15 10:30:00 WIB',
         SKU: 'COF-LAT-01',
         'Nama Item': 'Cafe Latte',
         'Jumlah Penjualan (Qty)': 2,
         'Jumlah Penjualan (Rp)': 50000,
-        'Jumlah HPP (Rp)': 18000,
-        'Net Margin (Rp)': 32000,
+        'Jumlah HPP': 18000,
+        'Net Margin': 32000,
         'Nama Pelanggan': 'Kedai Kopi Nusantara',
         'Membership Type': 'KOMPENI',
-        'Transaction-ID': 'trx-1001',
+        'Transaction ID': 'trx-1001',
       });
     });
   });

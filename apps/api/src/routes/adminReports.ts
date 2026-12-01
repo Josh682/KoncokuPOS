@@ -1,7 +1,6 @@
 import { Hono } from 'hono';
 import {
   AnalyticsFilterQuerySchema,
-  PaymentMethodSchema,
   type AdminAnalyticsResponse,
   type AnalyticsExpensePieSlice,
   type AnalyticsLinePoint,
@@ -22,7 +21,9 @@ import {
 export const adminReportsRouter = new Hono<AppContext>();
 
 interface RawExportDbRow {
+  transaction_uuid: string;
   created_at: number;
+  total_amount: number;
   sku_snapshot: string;
   product_name_snapshot: string;
   qty: number;
@@ -31,6 +32,63 @@ interface RawExportDbRow {
   customer_name_snapshot: string | null;
   customer_membership_snapshot: string | null;
   invoice_number: string;
+}
+
+/**
+ * Distributes transaction-level net `total_amount` proportionally across line items when a CART discount
+ * reduces invoice total below the sum of item subtotals, preserving exact Rupiah integer totals.
+ */
+function allocateRawExportSalesAmounts(rows: RawExportDbRow[]): number[] {
+  const salesAmounts = rows.map((row) => Math.round(row.subtotal));
+  const indicesByTx = new Map<string, number[]>();
+
+  for (let i = 0; i < rows.length; i++) {
+    const txId = rows[i]!.transaction_uuid;
+    const list = indicesByTx.get(txId);
+    if (list) {
+      list.push(i);
+    } else {
+      indicesByTx.set(txId, [i]);
+    }
+  }
+
+  for (const indices of indicesByTx.values()) {
+    const txTargetTotal = Math.round(rows[indices[0]!]!.total_amount);
+    const itemsSum = indices.reduce((sum, idx) => sum + salesAmounts[idx]!, 0);
+
+    if (itemsSum === txTargetTotal || itemsSum <= 0) {
+      continue;
+    }
+
+    const allocations = indices.map((idx) => {
+      const exactShare = (salesAmounts[idx]! / itemsSum) * txTargetTotal;
+      const floored = Math.floor(exactShare);
+      return {
+        idx,
+        floored,
+        remainder: exactShare - floored,
+        original: salesAmounts[idx]!,
+      };
+    });
+
+    let remainderRupiah =
+      txTargetTotal - allocations.reduce((sum, entry) => sum + entry.floored, 0);
+
+    const byFraction = [...allocations].sort(
+      (a, b) => b.remainder - a.remainder || b.original - a.original || a.idx - b.idx
+    );
+
+    for (let j = 0; j < byFraction.length && remainderRupiah > 0; j++) {
+      byFraction[j]!.floored += 1;
+      remainderRupiah -= 1;
+    }
+
+    for (const entry of allocations) {
+      salesAmounts[entry.idx] = entry.floored;
+    }
+  }
+
+  return salesAmounts;
 }
 
 interface AnalyticsItemDbRow {
@@ -71,7 +129,9 @@ adminReportsRouter.get('/reports/raw-export', async (c) => {
 
   const result = await c.env.DB
     .prepare(
-      `SELECT t.created_at,
+      `SELECT t.id as transaction_uuid,
+              t.created_at,
+              t.total_amount,
               COALESCE(ti.sku_snapshot, 'UNKNOWN') as sku_snapshot,
               ti.product_name_snapshot,
               ti.qty,
@@ -90,9 +150,12 @@ adminReportsRouter.get('/reports/raw-export', async (c) => {
     .bind(from, to)
     .all<RawExportDbRow>();
 
-  const rows: RawExportRow[] = (result.results || []).map((row) => {
+  const dbRows = result.results || [];
+  const netSalesAmounts = allocateRawExportSalesAmounts(dbRows);
+
+  const rows: RawExportRow[] = dbRows.map((row, idx) => {
     const hppAmount = Math.round(row.qty * row.cost_price_snapshot);
-    const salesAmount = Math.round(row.subtotal);
+    const salesAmount = netSalesAmounts[idx]!;
     return {
       transaction_datetime: formatWibDateTime(row.created_at),
       sku: row.sku_snapshot,
@@ -122,48 +185,62 @@ adminReportsRouter.get('/reports/raw-export', async (c) => {
  * - YEARLY: 1 point = 1 month (12 months)
  */
 adminReportsRouter.get('/reports/analytics', async (c) => {
-  const parsed = AnalyticsFilterQuerySchema.safeParse({
-    period: c.req.query('period') || undefined,
-    category: c.req.query('category') || undefined,
-    product_id: c.req.query('product_id') || c.req.query('productId') || undefined,
-  });
-
-  if (!parsed.success) {
-    return errorResponse(
-      c,
-      400,
-      'VALIDATION_ERROR',
-      parsed.error.errors[0]?.message || 'Parameter filter analitik tidak valid',
-      parsed.error.flatten().fieldErrors
-    );
-  }
-
-  const filters = parsed.data;
   const nowParam = c.req.query('now');
   const referenceNow =
     nowParam && !Number.isNaN(Number(nowParam)) ? Number(nowParam) : Date.now();
-
-  const paymentMethodParam = c.req.query('payment_method') || 'ALL';
-  let paymentMethodFilter: PaymentMethod | 'ALL' = 'ALL';
-  if (paymentMethodParam !== 'ALL') {
-    const pmParsed = PaymentMethodSchema.safeParse(paymentMethodParam);
-    if (!pmParsed.success) {
-      return errorResponse(
-        c,
-        400,
-        'VALIDATION_ERROR',
-        'Parameter payment_method tidak valid'
-      );
-    }
-    paymentMethodFilter = pmParsed.data;
-  }
 
   const rawFrom = c.req.query('from');
   const rawTo = c.req.query('to');
   const hasExplicitRange = Boolean(rawFrom && rawTo);
   const explicitRange = hasExplicitRange
-    ? parseDateRangeParams(rawFrom, rawTo, 0, referenceNow)
+    ? parseDateRangeParams(rawFrom, rawTo, Number.NaN, Number.NaN)
     : null;
+
+  if (
+    explicitRange &&
+    (!Number.isFinite(explicitRange.from) || !Number.isFinite(explicitRange.to))
+  ) {
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      'Parameter tanggal from/to analitik tidak valid'
+    );
+  }
+
+  const parsed = AnalyticsFilterQuerySchema.safeParse({
+    period: c.req.query('period') || undefined,
+    category: c.req.query('category') || undefined,
+    product_id: c.req.query('product_id') || c.req.query('productId') || undefined,
+    from: explicitRange?.from,
+    to: explicitRange?.to,
+    payment_method: c.req.query('payment_method') || undefined,
+  });
+
+  if (!parsed.success) {
+    const issue = parsed.error.errors[0];
+    const message = issue?.path?.includes('payment_method')
+      ? 'Parameter payment_method tidak valid'
+      : issue?.message || 'Parameter filter analitik tidak valid';
+    return errorResponse(
+      c,
+      400,
+      'VALIDATION_ERROR',
+      message,
+      parsed.error.flatten().fieldErrors
+    );
+  }
+
+  const filters = parsed.data;
+  const paymentMethodFilter: PaymentMethod | 'ALL' = filters.payment_method;
+  const responseFilters = {
+    period: filters.period,
+    category: filters.category,
+    product_id: filters.product_id,
+    payment_method: paymentMethodFilter,
+    ...(filters.from !== undefined ? { from: filters.from } : {}),
+    ...(filters.to !== undefined ? { to: filters.to } : {}),
+  };
 
   const { x_unit, from, to, buckets } = explicitRange
     ? buildAnalyticsTimeBucketsForRange(filters.period, explicitRange.from, explicitRange.to)
@@ -275,66 +352,70 @@ adminReportsRouter.get('/reports/analytics', async (c) => {
   let totalCogs = 0;
   let totalOperationalExpenses = 0;
 
-  // Always fetch impromptu operational expenses for the period so the Belanja Dadakan Pie Chart
-  // stays accurate regardless of menu category/product filters.
-  const expenseConditions = ["status = 'ACTIVE'", 'created_at >= ?', 'created_at <= ?'];
-  const expenseBindings: unknown[] = [from, to];
-  if (paymentMethodFilter !== 'ALL') {
-    expenseConditions.push('payment_method = ?');
-    expenseBindings.push(paymentMethodFilter);
-  }
+  let expensesPieChart: AnalyticsExpensePieSlice[] = [];
+  let expenseRows: AnalyticsExpenseDbRow[] = [];
 
-  const expenseRowsResult = await c.env.DB
-    .prepare(
-      `SELECT description, category, created_at, amount
-       FROM expenses
-       WHERE ${expenseConditions.join(' AND ')}`
-    )
-    .bind(...expenseBindings)
-    .all<AnalyticsExpenseDbRow>();
-
-  const expenseRows = expenseRowsResult.results || [];
-
-  const expensePieMap = new Map<
-    string,
-    {
-      key: string;
-      description: string;
-      category: ExpenseCategory;
-      count: number;
-      total_amount: number;
+  if (isGlobalUnfiltered) {
+    // Only include store-wide operational expenses & expense pie breakdown when menu category/product is ALL
+    const expenseConditions = ["status = 'ACTIVE'", 'created_at >= ?', 'created_at <= ?'];
+    const expenseBindings: unknown[] = [from, to];
+    if (paymentMethodFilter !== 'ALL') {
+      expenseConditions.push('payment_method = ?');
+      expenseBindings.push(paymentMethodFilter);
     }
-  >();
 
-  let totalExpensePie = 0;
-  for (const exp of expenseRows) {
-    const label = exp.description.trim() || 'Belanja Dadakan';
-    const key = `${exp.category}:${label.toLowerCase()}`;
-    const amt = Math.round(exp.amount);
-    totalExpensePie += amt;
+    const expenseRowsResult = await c.env.DB
+      .prepare(
+        `SELECT description, category, created_at, amount
+         FROM expenses
+         WHERE ${expenseConditions.join(' AND ')}`
+      )
+      .bind(...expenseBindings)
+      .all<AnalyticsExpenseDbRow>();
 
-    const existing = expensePieMap.get(key);
-    if (existing) {
-      existing.count += 1;
-      existing.total_amount += amt;
-    } else {
-      expensePieMap.set(key, {
-        key,
-        description: label,
-        category: exp.category,
-        count: 1,
-        total_amount: amt,
-      });
+    expenseRows = expenseRowsResult.results || [];
+
+    const expensePieMap = new Map<
+      string,
+      {
+        key: string;
+        description: string;
+        category: ExpenseCategory;
+        count: number;
+        total_amount: number;
+      }
+    >();
+
+    let totalExpensePie = 0;
+    for (const exp of expenseRows) {
+      const label = exp.description.trim() || 'Belanja Dadakan';
+      const key = `${exp.category}:${label.toLowerCase()}`;
+      const amt = Math.round(exp.amount);
+      totalExpensePie += amt;
+
+      const existing = expensePieMap.get(key);
+      if (existing) {
+        existing.count += 1;
+        existing.total_amount += amt;
+      } else {
+        expensePieMap.set(key, {
+          key,
+          description: label,
+          category: exp.category,
+          count: 1,
+          total_amount: amt,
+        });
+      }
     }
-  }
 
-  const expensesPieChart: AnalyticsExpensePieSlice[] = Array.from(expensePieMap.values())
-    .map((slice) => ({
-      ...slice,
-      percentage:
-        totalExpensePie > 0 ? Math.round((slice.total_amount / totalExpensePie) * 1000) / 10 : 0,
-    }))
-    .sort((a, b) => b.total_amount - a.total_amount);
+    expensesPieChart = Array.from(expensePieMap.values())
+      .map((slice) => ({
+        ...slice,
+        percentage:
+          totalExpensePie > 0 ? Math.round((slice.total_amount / totalExpensePie) * 1000) / 10 : 0,
+      }))
+      .sort((a, b) => b.total_amount - a.total_amount);
+  }
 
   if (isGlobalUnfiltered) {
     // Use transaction headers so stacked cart discounts are reflected identically to /reports/summary
@@ -400,7 +481,7 @@ adminReportsRouter.get('/reports/analytics', async (c) => {
   const totalExpenses = totalCogs + totalOperationalExpenses;
 
   const response: AdminAnalyticsResponse = {
-    filters,
+    filters: responseFilters,
     axes: {
       x_unit,
       y_unit: 'IDR',

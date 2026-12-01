@@ -5,6 +5,12 @@ import { createTestDb, type TestD1Database } from './helpers/testDb';
 import { createAuthToken } from '../src/middleware/auth';
 import { generateUUIDv7 } from '@koncoku/shared';
 import type { Env } from '../src/types';
+import {
+  buildAnalyticsTimeBucketsForRange,
+  DAY_MS,
+  parseDateRangeParams,
+  WIB_OFFSET_MS,
+} from '../src/utils/dateRange';
 
 describe('Stage 8 (M8.2) — Expenses, Bulk Import Menu, CRM 2-Membership, Raw Export & Analytics', () => {
   let testDb: TestD1Database;
@@ -538,8 +544,10 @@ describe('Stage 8 (M8.2) — Expenses, Bulk Import Menu, CRM 2-Membership, Raw E
     const filtered = (await filteredRes.json()) as any;
     expect(filtered.pie_chart).toHaveLength(1);
     expect(filtered.pie_chart[0].sku).toBe('BNS-GAYO-200G');
+    expect(filtered.expenses_pie_chart).toEqual([]);
     expect(filtered.totals.omzet).toBe(95000);
     expect(filtered.totals.expenses).toBe(55000);
+    expect(filtered.totals.operational_expenses).toBe(0);
     expect(filtered.totals.net_margin).toBe(40000);
 
     // 5. Explicit from/to range & payment_method cross-filter syncs summary & analytics
@@ -565,5 +573,81 @@ describe('Stage 8 (M8.2) — Expenses, Bulk Import Menu, CRM 2-Membership, Raw E
     expect(prevSummary.total_omzet).toBe(28000);
     expect(prevSummary.previous_period).toBeDefined();
     expect(prevSummary.previous_period.total_omzet).toBe(0);
+  });
+
+  it('parses YYYY-MM-DD queries in WIB midnight, coalesces >90-day buckets, and reflects CART discounts in raw-export', async () => {
+    // 1. WIB midnight parsing (2026-11-30 00:00:00 +07:00 === 2026-11-29T17:00:00.000Z)
+    const parsedRange = parseDateRangeParams('2026-11-30', '2026-11-30');
+    expect(parsedRange.from).toBe(Date.UTC(2026, 10, 30, 0, 0, 0, 0) - WIB_OFFSET_MS);
+    expect(parsedRange.to).toBe(Date.UTC(2026, 10, 30, 23, 59, 59, 999) - WIB_OFFSET_MS);
+
+    // 2. Ranges >90 days coalesce cleanly so end_at covers the full range without truncation
+    const longFrom = parsedRange.from;
+    const longTo = longFrom + 120 * DAY_MS - 1;
+    const ranged = buildAnalyticsTimeBucketsForRange('WEEKLY', longFrom, longTo);
+    expect(ranged.buckets.length).toBeLessThanOrEqual(90);
+    expect(ranged.buckets[0]!.start_at).toBe(longFrom);
+    expect(ranged.buckets[ranged.buckets.length - 1]!.end_at).toBe(longTo);
+
+    // 3. Invalid analytics date query is rejected cleanly with 400
+    const badAnalyticsRes = await request(
+      '/api/admin/reports/analytics?from=not-a-date&to=also-bad',
+      { headers: { Authorization: `Bearer ${ownerToken}` } }
+    );
+    expect(badAnalyticsRes.status).toBe(400);
+
+    // 4. CART discount on a multi-item invoice distributes net total_amount cleanly in raw-export
+    const now = Date.now();
+    const createDiscRes = await request('/api/admin/discounts', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${ownerToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        name: 'Promo Nota 5rb',
+        scope: 'CART',
+        product_id: null,
+        discount_type: 'FIXED',
+        discount_value: 5000,
+        start_at: now - 60_000,
+        end_at: now + 3_600_000,
+        is_active: 1,
+      }),
+    });
+    expect(createDiscRes.status).toBe(201);
+
+    const txRes = await request('/api/transactions', {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${cashierToken}`,
+        'Content-Type': 'application/json',
+      },
+      body: JSON.stringify({
+        idempotency_key: generateUUIDv7(),
+        payment_method: 'CASH',
+        cash_received: 50000,
+        items: [
+          { product_id: latteId, qty: 1 }, // 28,000
+          { product_id: espressoId, qty: 1 }, // 18,000 -> gross 46,000, net after CART 5,000 = 41,000
+        ],
+      }),
+    });
+    expect(txRes.status).toBe(200);
+    const receipt = (await txRes.json()) as any;
+    expect(receipt.total_amount).toBe(41000);
+
+    const exportRes = await request('/api/admin/reports/raw-export', {
+      headers: { Authorization: `Bearer ${ownerToken}` },
+    });
+    expect(exportRes.status).toBe(200);
+    const exported = (await exportRes.json()) as any;
+    const txRows = exported.rows.filter((r: any) => r.transaction_id === receipt.invoice_number);
+    expect(txRows).toHaveLength(2);
+    const sumExportSales = txRows.reduce((acc: number, r: any) => acc + r.sales_amount, 0);
+    expect(sumExportSales).toBe(41000);
+    for (const r of txRows) {
+      expect(r.net_margin).toBe(r.sales_amount - r.hpp_amount);
+    }
   });
 });
