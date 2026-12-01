@@ -15,7 +15,8 @@ import {
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
-import { saveProductImage, serveProductImage } from '../utils/images';
+import { bumpCatalogVersionStatement } from '../utils/catalogVersion';
+import { saveProductImage } from '../utils/images';
 import { parseDateRangeParams } from '../utils/dateRange';
 import { adminUsersRouter } from './adminUsers';
 import { adminDiscountsRouter } from './adminDiscounts';
@@ -164,16 +165,7 @@ adminRouter.post('/products', async (c) => {
   }
 
   // INVARIAN SINKRONISASI: Increment global catalog_version in system_meta
-  statements.push(
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now)
-  );
+  statements.push(bumpCatalogVersionStatement(c.env.DB, now));
 
   try {
     await c.env.DB.batch(statements);
@@ -358,16 +350,7 @@ adminRouter.patch('/products/:id', async (c) => {
   );
 
   // INVARIAN SINKRONISASI: Increment global catalog_version in system_meta
-  statements.push(
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now)
-  );
+  statements.push(bumpCatalogVersionStatement(c.env.DB, now));
 
   try {
     await c.env.DB.batch(statements);
@@ -500,16 +483,7 @@ adminRouter.post('/products/bulk-import', async (c) => {
     );
   }
 
-  statements.push(
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now)
-  );
+  statements.push(bumpCatalogVersionStatement(c.env.DB, now));
 
   await c.env.DB.batch(statements);
 
@@ -702,16 +676,7 @@ adminRouter.post('/inventory/adjust', async (c) => {
   }
 
   // INVARIAN SINKRONISASI: Increment global catalog_version in system_meta
-  statements.push(
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now)
-  );
+  statements.push(bumpCatalogVersionStatement(c.env.DB, now));
 
   await c.env.DB.batch(statements);
 
@@ -817,14 +782,6 @@ adminRouter.post('/upload-image', async (c) => {
     key,
     size: imageBuffer.byteLength,
   });
-});
-
-/**
- * Optional image serving endpoint for development or when R2 is served through worker
- */
-adminRouter.get('/images/:key{.*}', async (c) => {
-  const key = c.req.param('key');
-  return serveProductImage(c, key);
 });
 
 /**

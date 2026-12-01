@@ -9,6 +9,7 @@ import {
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
+import { bumpCatalogVersionStatement } from '../utils/catalogVersion';
 
 export const catalogRouter = new Hono<AppContext>();
 
@@ -190,16 +191,7 @@ catalogRouter.patch(
     );
 
     // Atomic sync invariant: increment catalog_version
-    statements.push(
-      c.env.DB
-        .prepare(
-          `UPDATE system_meta
-           SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-               updated_at = ?
-           WHERE meta_key = 'catalog_version'`
-        )
-        .bind(now)
-    );
+    statements.push(bumpCatalogVersionStatement(c.env.DB, now));
 
     await c.env.DB.batch(statements);
 

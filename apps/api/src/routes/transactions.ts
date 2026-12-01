@@ -14,6 +14,7 @@ import {
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
+import { bumpCatalogVersionStatement } from '../utils/catalogVersion';
 import { runInBackground } from '../utils/background';
 import {
   buildInvoiceCounterBatchStatement,
@@ -22,6 +23,7 @@ import {
 } from '../utils/invoice';
 import { hydratePublicReceipt, type TransactionWithCashierRow } from '../utils/receipt';
 import { getNotificationProvider } from '../providers/notification';
+import { expireStaleVoidRequests } from '../utils/voidExpiry';
 
 export const transactionsRouter = new Hono<AppContext>();
 
@@ -520,16 +522,7 @@ transactionsRouter.post('/', async (c) => {
 
   // Increment global catalog_version if tracked stock modified
   if (hasTrackedStockSold) {
-    statements.push(
-      c.env.DB
-        .prepare(
-          `UPDATE system_meta
-           SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-               updated_at = ?
-           WHERE meta_key = 'catalog_version'`
-        )
-        .bind(now)
-    );
+    statements.push(bumpCatalogVersionStatement(c.env.DB, now));
   }
 
   // 4. ATOMIC EXECUTION VIA env.DB.batch
@@ -618,6 +611,8 @@ transactionsRouter.post('/', async (c) => {
  * Mengambil daftar riwayat transaksi kasir (hari ini / terbaru)
  */
 transactionsRouter.get('/', async (c) => {
+  await expireStaleVoidRequests(c.env.DB);
+
   const limitParam = c.req.query('limit');
   const limit = Math.min(100, Math.max(1, parseInt(limitParam || '50', 10) || 50));
 

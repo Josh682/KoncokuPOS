@@ -504,6 +504,50 @@ describe('Stage 4 Backend Void Lifecycle & Anti-Prefetch Security Integration Te
       });
       expect(newReqRes.status).toBe(201);
     });
+
+    it('lazily expires stale VOID_PENDING requests when listing GET /api/transactions so cashier can re-request void', async () => {
+      const { transactionId } = await createCompletedTransaction(1);
+
+      const reqRes = await request('/api/void/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transaction_id: transactionId,
+          reason: 'Transaksi kedaluwarsa tanpa polling',
+        }),
+      });
+      const reqData = await reqRes.json() as any;
+
+      // Simulate >5 minutes passing without calling /api/void/status
+      testDb.sqlite
+        .prepare('UPDATE void_requests SET expires_at = ? WHERE id = ?')
+        .run(Date.now() - 5000, reqData.voidRequestId);
+
+      // GET /api/transactions should lazily expire it and return status = COMPLETED
+      const listRes = await request('/api/transactions?limit=10');
+      expect(listRes.status).toBe(200);
+      const listData = await listRes.json() as any;
+      const item = listData.transactions.find((t: any) => t.id === transactionId);
+      expect(item).toBeDefined();
+      expect(item.status).toBe('COMPLETED');
+      expect(item.active_void_request_id).toBeNull();
+
+      const vrRow = testDb.sqlite
+        .prepare('SELECT status FROM void_requests WHERE id = ?')
+        .get(reqData.voidRequestId) as any;
+      expect(vrRow.status).toBe('EXPIRED');
+
+      // Cashier can immediately re-request void
+      const retryRes = await request('/api/void/request', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          transaction_id: transactionId,
+          reason: 'Ajukan void ulang setelah kedaluwarsa',
+        }),
+      });
+      expect(retryRes.status).toBe(201);
+    });
   });
 
   describe('6. Riwayat Transaksi Kasir (GET /api/transactions)', () => {

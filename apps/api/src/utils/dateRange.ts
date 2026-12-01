@@ -1,14 +1,13 @@
-export const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
-export const DAY_MS = 24 * 60 * 60 * 1000;
+import {
+  DAY_MS,
+  getWibParts,
+  pad2,
+  startOfWibDay,
+  WIB_OFFSET_MS,
+  type WibParts,
+} from '@koncoku/shared';
 
-export interface WibParts {
-  year: number;
-  month: number; // 1-12
-  day: number; // 1-31
-  hour: number;
-  minute: number;
-  second: number;
-}
+export { DAY_MS, getWibParts, startOfWibDay, WIB_OFFSET_MS, type WibParts };
 
 const SHORT_MONTHS_ID = [
   'Jan',
@@ -24,22 +23,6 @@ const SHORT_MONTHS_ID = [
   'Nov',
   'Des',
 ] as const;
-
-function pad2(n: number): string {
-  return String(n).padStart(2, '0');
-}
-
-export function getWibParts(timestampMs: number): WibParts {
-  const shifted = new Date(timestampMs + WIB_OFFSET_MS);
-  return {
-    year: shifted.getUTCFullYear(),
-    month: shifted.getUTCMonth() + 1,
-    day: shifted.getUTCDate(),
-    hour: shifted.getUTCHours(),
-    minute: shifted.getUTCMinutes(),
-    second: shifted.getUTCSeconds(),
-  };
-}
 
 export function formatWibDateTime(timestampMs: number): string {
   const p = getWibParts(timestampMs);
@@ -63,14 +46,6 @@ export function formatShortWibDate(timestampMs: number): string {
 
 export function formatShortWibMonth(year: number, month1To12: number): string {
   return `${SHORT_MONTHS_ID[month1To12 - 1] || month1To12} ${String(year).slice(-2)}`;
-}
-
-/**
- * Returns Unix ms for the start (00:00:00.000) of the WIB day containing `timestampMs`.
- */
-export function startOfWibDay(timestampMs: number): number {
-  const p = getWibParts(timestampMs);
-  return Date.UTC(p.year, p.month - 1, p.day, 0, 0, 0, 0) - WIB_OFFSET_MS;
 }
 
 /**

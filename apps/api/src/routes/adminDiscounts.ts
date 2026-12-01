@@ -7,6 +7,7 @@ import {
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
 import { errorResponse } from '../utils/errors';
+import { bumpCatalogVersionStatement } from '../utils/catalogVersion';
 
 export const adminDiscountsRouter = new Hono<AppContext>();
 
@@ -91,14 +92,7 @@ adminDiscountsRouter.post('/discounts', async (c) => {
         now,
         now
       ),
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now),
+    bumpCatalogVersionStatement(c.env.DB, now),
   ]);
 
   const created: DiscountEntity = {
@@ -220,14 +214,7 @@ adminDiscountsRouter.patch('/discounts/:id', async (c) => {
         now,
         discountId
       ),
-    c.env.DB
-      .prepare(
-        `UPDATE system_meta
-         SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-             updated_at = ?
-         WHERE meta_key = 'catalog_version'`
-      )
-      .bind(now),
+    bumpCatalogVersionStatement(c.env.DB, now),
   ]);
 
   const updated: DiscountEntity = {
@@ -271,14 +258,7 @@ adminDiscountsRouter.delete('/discounts/:id', async (c) => {
       c.env.DB
         .prepare('UPDATE discounts SET is_active = 0, updated_at = ? WHERE id = ?')
         .bind(now, discountId),
-      c.env.DB
-        .prepare(
-          `UPDATE system_meta
-           SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-               updated_at = ?
-           WHERE meta_key = 'catalog_version'`
-        )
-        .bind(now),
+      bumpCatalogVersionStatement(c.env.DB, now),
     ]);
 
   if (hasUsage) {
@@ -293,14 +273,7 @@ adminDiscountsRouter.delete('/discounts/:id', async (c) => {
   try {
     await c.env.DB.batch([
       c.env.DB.prepare('DELETE FROM discounts WHERE id = ?').bind(discountId),
-      c.env.DB
-        .prepare(
-          `UPDATE system_meta
-           SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-               updated_at = ?
-           WHERE meta_key = 'catalog_version'`
-        )
-        .bind(now),
+      bumpCatalogVersionStatement(c.env.DB, now),
     ]);
   } catch (err: unknown) {
     const msg = String((err as Error)?.message || '');

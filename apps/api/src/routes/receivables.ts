@@ -24,6 +24,7 @@ import {
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
+import { expireStaleVoidRequests } from '../utils/voidExpiry';
 
 async function buildPaymentReplayResponse(
   db: D1Database,
@@ -318,6 +319,8 @@ receivablesRouter.post('/:id/payments', async (c) => {
   }
 
   // 2. Verify target TEMPO invoice and remaining balance
+  await expireStaleVoidRequests(c.env.DB);
+
   const tx = await c.env.DB
     .prepare(
       `SELECT id, invoice_number, payment_method, status, total_amount, due_date,
@@ -503,6 +506,8 @@ receivablesRouter.patch('/:id/due-date', async (c) => {
       parsed.error.flatten().fieldErrors as unknown as Record<string, unknown>
     );
   }
+
+  await expireStaleVoidRequests(c.env.DB);
 
   const tx = await c.env.DB
     .prepare(

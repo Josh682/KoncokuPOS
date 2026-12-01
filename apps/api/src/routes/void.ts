@@ -14,6 +14,7 @@ import {
 import type { AppContext } from '../types';
 import { requireAuth, requireRole } from '../middleware/auth';
 import { errorResponse } from '../utils/errors';
+import { bumpCatalogVersionStatement } from '../utils/catalogVersion';
 import { runInBackground } from '../utils/background';
 import { getNotificationProvider } from '../providers/notification';
 
@@ -183,16 +184,11 @@ async function executeAtomicVoid(params: {
   // 3. Bump global catalog_version if tracked stock was modified
   if (hasTrackedStock) {
     statements.push(
-      db
-        .prepare(
-          `UPDATE system_meta
-           SET meta_value = CAST(CAST(meta_value AS INTEGER) + 1 AS TEXT),
-               updated_at = ?
-           WHERE meta_key = 'catalog_version'
-             AND EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')
-             AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOID_PENDING')`
-        )
-        .bind(now, voidRequestId, transactionId)
+      bumpCatalogVersionStatement(db, now, {
+        sql: `EXISTS (SELECT 1 FROM void_requests WHERE id = ? AND status = 'PENDING')
+             AND EXISTS (SELECT 1 FROM transactions WHERE id = ? AND status = 'VOID_PENDING')`,
+        binds: [voidRequestId, transactionId],
+      })
     );
   }
 

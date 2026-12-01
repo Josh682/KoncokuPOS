@@ -21,9 +21,8 @@ bucket_name = "koncoku-pos-assets"
 [env.production.vars]
 NOTIFICATION_PROVIDER = "telegram"
 NODE_ENV = "production"
-# Set via wrangler.toml or Cloudflare Dashboard before deploy:
-# PUBLIC_APP_URL = "https://pos.koncoku.com"
-# ALLOWED_ORIGINS = "https://pos.koncoku.com"
+PUBLIC_APP_URL = "https://koncoku-pos.pages.dev"
+ALLOWED_ORIGINS = "https://koncoku-pos.pages.dev"
 
 [[env.production.d1_databases]]
 binding = "DB"
