@@ -2,6 +2,7 @@ import { describe, it, expect, beforeEach } from 'vitest';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { OrderHistoryPage } from '../src/pages/OrderHistoryPage';
+import { WaitingVoidApprovalModal } from '../src/components/pos/WaitingVoidApprovalModal';
 import { App } from '../src/App';
 import { useAuthStore } from '../src/stores/authStore';
 import { posRepository } from '../src/services/posRepository';
@@ -33,6 +34,13 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
     expect(html).toContain('Toko Kopi Koncoku');
     expect(html).toContain('Riwayat &amp; Antrean Pesanan');
     expect(html).not.toContain('ROLE:');
+    expect(html).toContain('data-testid="refresh-history-button"');
+    expect(html).not.toContain('🔄');
+    expect(html).not.toContain('<span>Perbarui</span>');
+    expect(html).toContain('data-testid="history-to-receivables-button"');
+    expect(html).toContain('data-testid="history-current-button"');
+    expect(html).toContain('<span>Piutang</span>');
+    expect(html).toContain('<span>Riwayat &amp; Antrean</span>');
     expect(html).toContain('Kembali ke Layar Kasir');
     expect(html).toContain('active-processing-orders-section');
     expect(html).toContain('Antrean Pesanan Sedang Diproses');
@@ -162,5 +170,49 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
     expect(html).toContain('data-testid="check-pending-void-btn-KCK-261109-0088"');
     expect(html).toContain('Cek / OTP');
     expect(html).not.toContain('>Void</button>');
+  });
+
+  it('reverts expired VOID_PENDING row back to normal status and Void button, and shows Ajukan Void Ulang in WaitingVoidApprovalModal', () => {
+    const expiredTxId = '01931000-0000-7000-8000-000000000098';
+    const html = renderToStaticMarkup(
+      <OrderHistoryPage
+        initialTransactions={[
+          {
+            id: expiredTxId,
+            invoice_number: 'KCK-261109-0089',
+            created_at: Date.now() - 400_000,
+            status: 'VOID_PENDING',
+            order_status: 'COMPLETED',
+            order_completed_at: Date.now() - 360_000,
+            payment_method: 'CASH',
+            total_amount: 30000,
+            cashier_name: 'Kasir Utama',
+            items_count: 1,
+            items_summary: '1.0x Americano',
+            active_void_request_id: '01931000-0000-7000-8000-000000000998',
+            void_expires_at: Date.now() - 10_000,
+          },
+        ]}
+      />
+    );
+
+    expect(html).toContain(`data-testid="status-badge-completed-${expiredTxId}"`);
+    expect(html).not.toContain(`data-testid="status-badge-void-pending-${expiredTxId}"`);
+    expect(html).not.toContain('data-testid="check-pending-void-btn-KCK-261109-0089"');
+    expect(html).toContain('>Void</button>');
+
+    const modalHtml = renderToStaticMarkup(
+      <WaitingVoidApprovalModal
+        voidRequestId="01931000-0000-7000-8000-000000000998"
+        invoiceNumber="KCK-261109-0089"
+        expiresAt={Date.now() - 10_000}
+        onClose={() => {}}
+        onVoidCompleted={() => {}}
+        onRetryVoid={() => {}}
+      />
+    );
+    expect(modalHtml).toContain('data-testid="cashier-void-expired-alert"');
+    expect(modalHtml).toContain('data-testid="retry-void-button"');
+    expect(modalHtml).toContain('Ajukan Void Ulang');
   });
 });

@@ -1,6 +1,7 @@
 import React, { useEffect, useCallback } from 'react';
 import { useCartStore } from '../../stores/cartStore';
 import { formatRupiah, resolveReceiptDiscountSummary } from '../../utils/format';
+import { navigateTo } from '../../utils/navigation';
 import {
   buildCustomerWhatsAppUrl,
   computeReceivableStatus,
@@ -139,21 +140,8 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
           {receipt.customer_name_snapshot && (
             <div className="flex justify-between">
               <span>Pelanggan</span>
-              <span className="font-medium text-stone-900 flex items-center gap-1.5">
-                <span>
-                  {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
-                </span>
-                {receipt.customer_membership_snapshot && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
-                      receipt.customer_membership_snapshot === 'KOMPENI'
-                        ? 'bg-coffee-100 text-coffee-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {receipt.customer_membership_snapshot}
-                  </span>
-                )}
+              <span className="font-medium text-stone-900">
+                {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
               </span>
             </div>
           )}
@@ -297,10 +285,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             data-testid="view-history-receipt-button"
             onClick={() => {
               resetCheckout();
-              if (typeof window !== 'undefined') {
-                window.history.pushState({}, '', '/history');
-                window.dispatchEvent(new PopStateEvent('popstate'));
-              }
+              navigateTo('/history');
             }}
             className="w-full rounded-xl bg-amber-500 py-2.5 text-xs font-bold text-amber-950 hover:bg-amber-400 active:scale-[0.99] transition-all flex items-center justify-center gap-2 shadow-xs"
           >
@@ -314,10 +299,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             data-testid="new-transaction-button"
             onClick={() => {
               resetCheckout();
-              if (typeof window !== 'undefined') {
-                window.history.pushState({}, '', '/');
-                window.dispatchEvent(new PopStateEvent('popstate'));
-              }
+              navigateTo('/');
             }}
             className="w-full rounded-xl border border-stone-300 bg-white py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50 active:scale-[0.99] transition-all"
           >

@@ -2,9 +2,6 @@ import React, { useState, useEffect, useRef } from 'react';
 
 interface SearchBarProps {
   onSearchChange: (query: string) => void;
-  onSync?: () => Promise<void>;
-  syncVersion?: number;
-  isSyncing?: boolean;
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({

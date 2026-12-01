@@ -8,6 +8,8 @@ interface WaitingVoidApprovalModalProps {
   expiresAt: number;
   onClose: () => void;
   onVoidCompleted: () => void;
+  onExpired?: () => void;
+  onRetryVoid?: () => void;
 }
 
 export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> = ({
@@ -16,6 +18,8 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
   expiresAt,
   onClose,
   onVoidCompleted,
+  onExpired,
+  onRetryVoid,
 }) => {
   const [otpCode, setOtpCode] = useState<string>('');
   const [isVerifyingOtp, setIsVerifyingOtp] = useState<boolean>(false);
@@ -32,9 +36,12 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
   const pollAbortRef = useRef<AbortController | null>(null);
   const isMountedRef = useRef<boolean>(true);
   const hasCompletedRef = useRef<boolean>(false);
+  const hasNotifiedExpiredRef = useRef<boolean>(false);
   const isPollingInFlightRef = useRef<boolean>(false);
   const onVoidCompletedRef = useRef(onVoidCompleted);
   onVoidCompletedRef.current = onVoidCompleted;
+  const onExpiredRef = useRef(onExpired);
+  onExpiredRef.current = onExpired;
 
   const stopAllTimersAndPolling = useCallback(() => {
     if (timerIntervalRef.current) {
@@ -83,14 +90,34 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
     };
   }, [stopAllTimersAndPolling]);
 
+  const handleVoidExpired = useCallback(async (syncBackend: boolean) => {
+    if (hasCompletedRef.current || !isMountedRef.current) return;
+    setIsExpired(true);
+    stopAllTimersAndPolling();
+
+    if (syncBackend && !hasNotifiedExpiredRef.current) {
+      hasNotifiedExpiredRef.current = true;
+      try {
+        await posRepository.pollVoidStatus(voidRequestId);
+      } catch {
+        // Backend will also lazily expire on next transaction list fetch
+      }
+      if (isMountedRef.current) {
+        onExpiredRef.current?.();
+      }
+    } else if (!hasNotifiedExpiredRef.current) {
+      hasNotifiedExpiredRef.current = true;
+      onExpiredRef.current?.();
+    }
+  }, [stopAllTimersAndPolling, voidRequestId]);
+
   // 1. Countdown Timer (stops interval once 0 or approved)
   useEffect(() => {
     const tick = () => {
       const remaining = computeRemainingSeconds(expiresAt);
       setSecondsRemaining(remaining);
       if (remaining <= 0) {
-        setIsExpired(true);
-        stopAllTimersAndPolling();
+        void handleVoidExpired(true);
         return false;
       }
       return true;
@@ -115,7 +142,7 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
         timerIntervalRef.current = null;
       }
     };
-  }, [expiresAt, stopAllTimersAndPolling]);
+  }, [expiresAt, handleVoidExpired]);
 
   // 2. Lightweight Polling Every 3 Seconds (guarded against overlap & cleaned up on approval/expiry/unmount)
   useEffect(() => {
@@ -135,8 +162,7 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
         if (res.status === 'APPROVED') {
           await finishVoidApproval();
         } else if (res.status === 'EXPIRED') {
-          setIsExpired(true);
-          stopAllTimersAndPolling();
+          await handleVoidExpired(false);
         }
       } catch (err) {
         if (!isAbortError(err)) {
@@ -164,7 +190,7 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
         pollAbortRef.current = null;
       }
     };
-  }, [voidRequestId, isExpired, finishVoidApproval, stopAllTimersAndPolling]);
+  }, [voidRequestId, isExpired, finishVoidApproval, handleVoidExpired]);
 
   // 3. Manual OTP verification by cashier
   const handleVerifyOtp = async (e: React.FormEvent) => {
@@ -239,14 +265,24 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
               </div>
             </div>
 
-            {/* Spinner and Instructions */}
+            {/* Spinner / Expired Indicator and Instructions */}
             <div className="my-5 flex flex-col items-center justify-center">
-              <div className="h-10 w-10 animate-spin rounded-full border-4 border-amber-500 border-t-transparent mb-3" />
+              {isExpired ? (
+                <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-full bg-amber-100 text-amber-800 font-bold text-lg mb-3">
+                  ⌛
+                </div>
+              ) : (
+                <div className="h-10 w-10 animate-spin rounded-full border-4 border-amber-500 border-t-transparent mb-3" />
+              )}
               <p className="text-xs font-bold text-stone-900">
-                Permohonan telah dikirim ke WhatsApp / Telegram Owner.
+                {isExpired
+                  ? 'Permohonan void telah kedaluwarsa.'
+                  : 'Permohonan telah dikirim ke WhatsApp / Telegram Owner.'}
               </p>
               <p className="mt-1 text-[11px] text-stone-600 max-w-xs">
-                Owner dapat menyetujui langsung melalui tombol di ponsel mereka, atau mendiktekan kode OTP di bawah ini.
+                {isExpired
+                  ? 'Status transaksi dikembalikan seperti semula. Anda dapat mengajukan permohonan void ulang.'
+                  : 'Owner dapat menyetujui langsung melalui tombol di ponsel mereka, atau mendiktekan kode OTP di bawah ini.'}
               </p>
             </div>
 
@@ -305,8 +341,18 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
               </form>
             )}
 
-            {/* Close / Cancel Button */}
-            <div className="mt-4">
+            {/* Close / Retry Void Buttons */}
+            <div className="mt-4 flex flex-col gap-2">
+              {isExpired && onRetryVoid && (
+                <button
+                  type="button"
+                  data-testid="retry-void-button"
+                  onClick={onRetryVoid}
+                  className="w-full rounded-xl bg-rose-600 py-2 text-xs font-bold text-white shadow-sm hover:bg-rose-700 active:scale-95 transition-all"
+                >
+                  Ajukan Void Ulang
+                </button>
+              )}
               <button
                 type="button"
                 data-testid="cancel-waiting-void-button"

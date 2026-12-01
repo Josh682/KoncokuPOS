@@ -194,21 +194,8 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
           {receipt.customer_name_snapshot && (
             <div className="flex justify-between">
               <span>Pelanggan:</span>
-              <span className="font-medium text-stone-900 flex items-center gap-1.5">
-                <span>
-                  {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
-                </span>
-                {receipt.customer_membership_snapshot && (
-                  <span
-                    className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
-                      receipt.customer_membership_snapshot === 'KOMPENI'
-                        ? 'bg-coffee-100 text-coffee-800'
-                        : 'bg-amber-100 text-amber-800'
-                    }`}
-                  >
-                    {receipt.customer_membership_snapshot}
-                  </span>
-                )}
+              <span className="font-medium text-stone-900">
+                {receipt.customer_name_snapshot} ({receipt.customer_phone_snapshot || '-'})
               </span>
             </div>
           )}

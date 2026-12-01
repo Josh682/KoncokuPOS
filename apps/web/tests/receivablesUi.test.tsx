@@ -334,6 +334,10 @@ describe('Penjualan Tempo, Jatuh Tempo, & Daftar Piutang Frontend Tests', () => 
 
     const piutangPageHtml = renderToStaticMarkup(<App initialPath="/piutang" />);
     expect(piutangPageHtml).toContain('data-testid="receivables-page"');
+    expect(piutangPageHtml).toContain('data-testid="receivables-current-button"');
+    expect(piutangPageHtml).toContain('data-testid="receivables-to-history-button"');
+    expect(piutangPageHtml).toContain('<span>Piutang</span>');
+    expect(piutangPageHtml).toContain('<span>Riwayat &amp; Antrean</span>');
     expect(piutangPageHtml).toContain('Total piutang belum lunas');
 
     const ownerHtml = renderToStaticMarkup(<OwnerDashboardPage initialIsOwner={true} />);

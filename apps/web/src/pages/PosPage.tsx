@@ -21,6 +21,7 @@ import { ExpenseModal } from '../components/pos/ExpenseModal';
 import { OfflineConflictModal } from '../components/pos/OfflineConflictModal';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { isProductOutOfStock } from '../utils/format';
+import { navigateTo } from '../utils/navigation';
 
 export const PosPage: React.FC = () => {
   const [selectedCategory, setSelectedCategory] = useState<ProductFilterCategory>('ALL');
@@ -215,10 +216,7 @@ export const PosPage: React.FC = () => {
           e.preventDefault();
           submitCheckout(posRepository)
             .then(() => {
-              if (typeof window !== 'undefined') {
-                window.history.pushState({}, '', '/history');
-                window.dispatchEvent(new PopStateEvent('popstate'));
-              }
+              navigateTo('/history');
             })
             .catch(() => {});
         }
@@ -397,10 +395,7 @@ export const PosPage: React.FC = () => {
                 <button
                   type="button"
                   data-testid="back-to-owner-button"
-                  onClick={() => {
-                    window.history.pushState({}, '', '/owner');
-                    window.dispatchEvent(new PopStateEvent('popstate'));
-                  }}
+                  onClick={() => navigateTo('/owner')}
                   className="flex items-center gap-1.5 rounded-xl border border-coffee-300 bg-coffee-50 px-3 py-1.5 text-xs font-black text-coffee-900 hover:bg-coffee-100 active:scale-95 transition-all shadow-xs"
                   title="Kembali ke Halaman Owner (Back-Office)"
                 >
@@ -440,10 +435,7 @@ export const PosPage: React.FC = () => {
               <button
                 type="button"
                 data-testid="open-receivables-button"
-                onClick={() => {
-                  window.history.pushState({}, '', '/piutang');
-                  window.dispatchEvent(new PopStateEvent('popstate'));
-                }}
+                onClick={() => navigateTo('/piutang')}
                 className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
               >
                 <span>Piutang</span>
@@ -453,10 +445,7 @@ export const PosPage: React.FC = () => {
               <button
                 type="button"
                 data-testid="open-history-button"
-                onClick={() => {
-                  window.history.pushState({}, '', '/history');
-                  window.dispatchEvent(new PopStateEvent('popstate'));
-                }}
+                onClick={() => navigateTo('/history')}
                 className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
               >
                 <span>Riwayat &amp; Antrean</span>

@@ -15,7 +15,6 @@ import {
   type CreateExpenseInput,
   type ExpenseEntity,
   type PublicReceiptData,
-  type PublicReceiptItemData,
   type CreateVoidRequestInput,
   type VoidRequestStatus,
   type CatalogSyncResponse,
@@ -50,14 +49,17 @@ import {
   type UpdateDueDateInput,
   type UpdateDueDateResponse,
   normalizeIndonesianPhone,
-  generateUUIDv7,
   isCustomCartItem,
   isDiscountActiveAt,
-  resolveBestProductDiscount,
-  resolveBestCartDiscount,
 } from '@koncoku/shared';
 import { KoncokuLocalDB, localDb, type OfflineTxQueueItem } from '../db/localDb';
 import { isAbortError } from '../utils/async';
+import {
+  applyOptimisticUpdatesToDb,
+  buildOfflineReceipt,
+  flushOfflineQueueItems,
+  recoverStaleSyncingItems,
+} from './offlineCheckoutHelper';
 
 export type ProductFilterCategory = ProductCategory | 'ALL';
 
@@ -582,146 +584,19 @@ export class PosRepository implements IPosRepository {
    * Optimistically update Dexie.js local database
    */
   async applyOptimisticLocalUpdates(payload: CreateTransactionInput): Promise<void> {
-    try {
-      await this.db.transaction('rw', [this.db.products, this.db.customers], async () => {
-        // Optimistic stock reduction for TRACKED_STOCK (skip 1-cart custom items)
-        for (const item of payload.items) {
-          if (isCustomCartItem(item)) {
-            continue;
-          }
-          const product = await this.db.products.get(item.product_id);
-          if (product && product.inventory_type === 'TRACKED_STOCK') {
-            const nextStock = Math.max(0, product.stock_qty - item.qty);
-            await this.db.products.update(product.id, {
-              stock_qty: nextStock,
-            });
-          }
-        }
-
-        // Customer cache upsert (only when WhatsApp phone is provided)
-        if (payload.customer?.phone) {
-          const normPhone = normalizeIndonesianPhone(payload.customer.phone);
-          const existing = await this.db.customers.where('phone').equals(normPhone).first();
-          if (existing) {
-            await this.db.customers.update(existing.id, {
-              name: payload.customer.name,
-              membership_type: payload.customer.membership_type ?? existing.membership_type ?? 'KONCO',
-              visit_count: existing.visit_count + 1,
-              last_visit_at: Date.now(),
-            });
-          } else {
-            await this.db.customers.put({
-              id: generateUUIDv7(),
-              phone: normPhone,
-              name: payload.customer.name,
-              membership_type: payload.customer.membership_type ?? 'KONCO',
-              visit_count: 1,
-              last_visit_at: Date.now(),
-            });
-          }
-        }
-      });
-    } catch (localErr) {
-      console.warn('Optimistic local update warning:', localErr);
-    }
+    await applyOptimisticUpdatesToDb(this.db, payload);
   }
 
   /**
    * Create offline fallback receipt for cashier screen
    */
   private async createOfflineReceipt(payload: CreateTransactionInput): Promise<PublicReceiptData> {
-    const nowMs = Date.now();
-    const activeDiscounts = await this.getActiveDiscountsLocal(nowMs);
-    let grossSubtotal = 0;
-    let itemDiscountsTotal = 0;
-    let subtotalAfterItemDiscount = 0;
-    const itemsSnapshot: PublicReceiptItemData[] = [];
-
-    for (const item of payload.items) {
-      if (isCustomCartItem(item)) {
-        const customPrice = Math.round(item.custom_price);
-        const subtotal = Math.round(item.qty * customPrice);
-        grossSubtotal += subtotal;
-        subtotalAfterItemDiscount += subtotal;
-        itemsSnapshot.push({
-          product_id: null,
-          sku_snapshot: 'CUSTOM',
-          is_custom_item: 1,
-          product_name_snapshot: item.custom_name,
-          category_snapshot: 'CUSTOM',
-          qty: item.qty,
-          base_price_snapshot: customPrice,
-          discount_amount_snapshot: 0,
-          sell_price_snapshot: customPrice,
-          subtotal,
-        });
-        continue;
-      }
-
-      const product = await this.db.products.get(item.product_id);
-      const basePrice = Math.round(product?.sell_price || 0);
-      const productResolution = resolveBestProductDiscount(item.product_id, basePrice, activeDiscounts, nowMs);
-      const sellPrice = productResolution.effectiveSellPrice;
-      const lineGross = Math.round(item.qty * basePrice);
-      const lineDiscount = Math.round(item.qty * productResolution.unitDiscount);
-      const subtotal = Math.round(item.qty * sellPrice);
-      grossSubtotal += lineGross;
-      itemDiscountsTotal += lineDiscount;
-      subtotalAfterItemDiscount += subtotal;
-
-      itemsSnapshot.push({
-        product_id: item.product_id,
-        product_name_snapshot: product?.name || 'Item Offline',
-        category_snapshot: product?.category || 'COFFEE',
-        qty: item.qty,
-        base_price_snapshot: basePrice,
-        discount_amount_snapshot: lineDiscount,
-        sell_price_snapshot: sellPrice,
-        subtotal,
-      });
-    }
-
-    const cartResolution = resolveBestCartDiscount(
-      subtotalAfterItemDiscount,
-      activeDiscounts,
-      nowMs,
-      payload.discount_id ?? null,
+    return buildOfflineReceipt(
+      this.db,
+      payload,
+      this.currentUser?.name || 'Kasir (Offline)',
+      (nowMs) => this.getActiveDiscountsLocal(nowMs)
     );
-    const discountAmount = itemDiscountsTotal + cartResolution.cartDiscount;
-    const calculatedTotal = cartResolution.totalAmount;
-    const isTempo = payload.is_tempo === true || payload.payment_method === 'TEMPO';
-    const dpAmount = isTempo ? Math.round(payload.down_payment_amount ?? 0) : calculatedTotal;
-    const cashReceived =
-      isTempo && dpAmount === 0
-        ? 0
-        : payload.cash_received !== undefined
-          ? payload.cash_received
-          : dpAmount;
-    const changeAmount =
-      payload.payment_method === 'CASH' ? Math.max(0, cashReceived - dpAmount) : 0;
-
-    return {
-      invoice_number: `OFFLINE-${payload.idempotency_key.slice(-8).toUpperCase()}`,
-      created_at: nowMs,
-      status: 'COMPLETED',
-      order_type: payload.order_type ?? 'DINE_IN',
-      payment_method: isTempo ? 'TEMPO' : payload.payment_method,
-      payment_reference: payload.payment_reference || null,
-      due_date: payload.due_date ?? null,
-      paid_amount: dpAmount,
-      remaining_amount: isTempo ? Math.max(0, calculatedTotal - dpAmount) : 0,
-      subtotal_before_discount: grossSubtotal,
-      discount_amount: discountAmount,
-      discount_id: cartResolution.discount?.id ?? null,
-      total_amount: calculatedTotal,
-      cash_received: cashReceived,
-      change_amount: changeAmount,
-      customer_name_snapshot: payload.customer?.name || null,
-      customer_phone_snapshot: payload.customer?.phone || null,
-      customer_membership_snapshot: payload.customer?.membership_type ?? 'KONCO',
-      cashier_name: this.currentUser?.name || 'Kasir (Offline)',
-      items: itemsSnapshot,
-    };
   }
 
   /**
@@ -790,18 +665,7 @@ export class PosRepository implements IPosRepository {
   private async recoverStaleSyncingOnce(): Promise<void> {
     if (this.staleSyncRecovered || this.flushPromise) return;
     this.staleSyncRecovered = true;
-    try {
-      const staleItems = await this.db.offline_tx_queue
-        .filter((item) => item.status === 'SYNCING')
-        .toArray();
-      for (const item of staleItems) {
-        await this.db.offline_tx_queue.update(item.idempotency_key, {
-          status: 'PENDING_SYNC',
-        });
-      }
-    } catch {
-      // ignore IndexedDB recovery error
-    }
+    await recoverStaleSyncingItems(this.db);
   }
 
   /**
@@ -814,72 +678,15 @@ export class PosRepository implements IPosRepository {
 
     const run = async (): Promise<{ syncedCount: number; failedCount: number; errors: string[] }> => {
       await this.recoverStaleSyncingOnce();
-
-      const queueItems = await this.db.offline_tx_queue
-        .filter((item) => item.status === 'PENDING_SYNC' || item.status === 'PENDING')
-        .toArray();
-
-      let syncedCount = 0;
-      let failedCount = 0;
-      const errors: string[] = [];
-
-      for (const item of queueItems) {
-        try {
-          await this.db.offline_tx_queue.update(item.idempotency_key, {
-            status: 'SYNCING',
-          });
-
-          const response = await fetch(`${this.apiBaseUrl}/transactions`, {
-            method: 'POST',
-            headers: this.getAuthHeaders(),
-            body: JSON.stringify(item.payload),
-          });
-
-          if (response.ok) {
-            await this.db.offline_tx_queue.delete(item.idempotency_key);
-            syncedCount++;
-          } else {
-            let errMsg = `Server returned status ${response.status}`;
-            try {
-              const errData = await response.json();
-              errMsg = errData?.error?.message || errMsg;
-            } catch {
-              // ignore
-            }
-
-            if (response.status === 401) {
-              await this.db.offline_tx_queue.update(item.idempotency_key, {
-                status: 'PENDING_SYNC',
-              });
-              this.handleUnauthorizedResponse(401);
-              errors.push('Sesi kedaluwarsa — silakan login ulang untuk menyinkronkan antrean offline.');
-              break;
-            } else if (response.status >= 400 && response.status < 500) {
-              await this.db.offline_tx_queue.update(item.idempotency_key, {
-                status: 'FAILED_CONFLICT',
-                error_message: errMsg,
-              });
-              failedCount++;
-              errors.push(errMsg);
-            } else {
-              await this.db.offline_tx_queue.update(item.idempotency_key, {
-                status: 'PENDING_SYNC',
-              });
-            }
-          }
-        } catch {
-          await this.db.offline_tx_queue.update(item.idempotency_key, {
-            status: 'PENDING_SYNC',
-          });
-          break; // Stop loop if connection is still unavailable
-        }
-      }
-
-      if (syncedCount > 0) {
-        this.syncCatalogIfNeeded().catch(() => {});
-      }
-
-      return { syncedCount, failedCount, errors };
+      return flushOfflineQueueItems({
+        db: this.db,
+        apiBaseUrl: this.apiBaseUrl,
+        getAuthHeaders: () => this.getAuthHeaders(),
+        onUnauthorized: (status) => this.handleUnauthorizedResponse(status),
+        onSyncedCatalogRefresh: () => {
+          this.syncCatalogIfNeeded().catch(() => {});
+        },
+      });
     };
 
     this.flushPromise = run().finally(() => {
@@ -1060,16 +867,15 @@ export class PosRepository implements IPosRepository {
     );
   }
 
-  /**
-   * Mengambil data struk publik (tanpa login dan tanpa HPP)
-   */
-  async getPublicReceipt(invoice: string, signal?: AbortSignal): Promise<PublicReceiptData> {
-    const response = await fetch(`${this.apiBaseUrl}/receipts/${encodeURIComponent(invoice)}`, {
-      signal,
-    });
+  private async requestPublicJson<T>(
+    path: string,
+    init: RequestInit | undefined,
+    fallbackError: string
+  ): Promise<T> {
+    const response = await fetch(`${this.apiBaseUrl}${path}`, init);
 
     if (!response.ok) {
-      let message = 'Struk tidak ditemukan';
+      let message = fallbackError;
       try {
         const errJson = await response.json();
         message = errJson?.error?.message || message;
@@ -1079,54 +885,44 @@ export class PosRepository implements IPosRepository {
       throw new Error(message);
     }
 
-    return (await response.json()) as PublicReceiptData;
+    return (await response.json()) as T;
+  }
+
+  /**
+   * Mengambil data struk publik (tanpa login dan tanpa HPP)
+   */
+  async getPublicReceipt(invoice: string, signal?: AbortSignal): Promise<PublicReceiptData> {
+    return this.requestPublicJson<PublicReceiptData>(
+      `/receipts/${encodeURIComponent(invoice)}`,
+      signal ? { signal } : undefined,
+      'Struk tidak ditemukan'
+    );
   }
 
   /**
    * Mengambil ringkasan void approval untuk Owner (Anti-Prefetch preview)
    */
   async getVoidApproveInfo(token: string, signal?: AbortSignal): Promise<VoidApproveInfoResponse> {
-    const response = await fetch(
-      `${this.apiBaseUrl}/void/approve-info?token=${encodeURIComponent(token)}`,
-      { signal }
+    return this.requestPublicJson<VoidApproveInfoResponse>(
+      `/void/approve-info?token=${encodeURIComponent(token)}`,
+      signal ? { signal } : undefined,
+      'Tautan persetujuan void tidak valid atau kedaluwarsa'
     );
-
-    if (!response.ok) {
-      let message = 'Tautan persetujuan void tidak valid atau kedaluwarsa';
-      try {
-        const errJson = await response.json();
-        message = errJson?.error?.message || message;
-      } catch {
-        // fallback
-      }
-      throw new Error(message);
-    }
-
-    return (await response.json()) as VoidApproveInfoResponse;
   }
 
   /**
    * Mengeksekusi persetujuan void oleh Owner via tombol One-Click
    */
   async approveVoidOneClick(token: string): Promise<{ status: 'VOIDED'; message: string }> {
-    const response = await fetch(`${this.apiBaseUrl}/void/approve-one-click`, {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ token }),
-    });
-
-    if (!response.ok) {
-      let message = 'Gagal menyetujui pembatalan transaksi';
-      try {
-        const errJson = await response.json();
-        message = errJson?.error?.message || message;
-      } catch {
-        // fallback
-      }
-      throw new Error(message);
-    }
-
-    return (await response.json()) as { status: 'VOIDED'; message: string };
+    return this.requestPublicJson<{ status: 'VOIDED'; message: string }>(
+      '/void/approve-one-click',
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ token }),
+      },
+      'Gagal menyetujui pembatalan transaksi'
+    );
   }
 
   async updateShiftProductAvailability(
@@ -1303,16 +1099,8 @@ export class PosRepository implements IPosRepository {
     return (await res.json()) as T;
   }
 
-  private async requestAdminJson<T>(
-    path: string,
-    init: RequestInit | undefined,
-    fallbackError: string
-  ): Promise<T> {
-    return this.requestJson<T>(path, init, fallbackError);
-  }
-
   async bulkImportProducts(items: AdminBulkImportProductItem[]): Promise<BulkImportProductsResult> {
-    return this.requestAdminJson<BulkImportProductsResult>(
+    return this.requestJson<BulkImportProductsResult>(
       '/admin/products/bulk-import',
       {
         method: 'POST',
@@ -1323,7 +1111,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async getAdminDiscounts(signal?: AbortSignal): Promise<DiscountEntity[]> {
-    const data = await this.requestAdminJson<{ discounts: DiscountEntity[] }>(
+    const data = await this.requestJson<{ discounts: DiscountEntity[] }>(
       '/admin/discounts',
       signal ? { signal } : undefined,
       'Gagal memuat daftar diskon'
@@ -1332,7 +1120,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async createDiscount(input: AdminDiscountInput): Promise<DiscountEntity> {
-    const data = await this.requestAdminJson<{ discount: DiscountEntity }>(
+    const data = await this.requestJson<{ discount: DiscountEntity }>(
       '/admin/discounts',
       {
         method: 'POST',
@@ -1344,7 +1132,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async updateDiscount(id: string, input: AdminUpdateDiscountInput): Promise<DiscountEntity> {
-    const data = await this.requestAdminJson<{ discount: DiscountEntity }>(
+    const data = await this.requestJson<{ discount: DiscountEntity }>(
       `/admin/discounts/${id}`,
       {
         method: 'PATCH',
@@ -1356,7 +1144,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async deleteDiscount(id: string): Promise<DeleteDiscountResult> {
-    return this.requestAdminJson<DeleteDiscountResult>(
+    return this.requestJson<DeleteDiscountResult>(
       `/admin/discounts/${id}`,
       { method: 'DELETE' },
       'Gagal menghapus diskon'
@@ -1364,7 +1152,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async getAdminUsers(signal?: AbortSignal): Promise<PublicUser[]> {
-    const data = await this.requestAdminJson<{ users: PublicUser[] }>(
+    const data = await this.requestJson<{ users: PublicUser[] }>(
       '/admin/users',
       signal ? { signal } : undefined,
       'Gagal memuat daftar akun kasir'
@@ -1373,7 +1161,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async createCashierUser(input: AdminCreateUserInput): Promise<PublicUser> {
-    const data = await this.requestAdminJson<{ user: PublicUser }>(
+    const data = await this.requestJson<{ user: PublicUser }>(
       '/admin/users',
       {
         method: 'POST',
@@ -1385,7 +1173,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async updateCashierUser(id: string, input: AdminUpdateUserInput): Promise<PublicUser> {
-    const data = await this.requestAdminJson<{ user: PublicUser }>(
+    const data = await this.requestJson<{ user: PublicUser }>(
       `/admin/users/${id}`,
       {
         method: 'PATCH',
@@ -1397,7 +1185,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async deleteCashierUser(id: string): Promise<DeleteUserResult> {
-    return this.requestAdminJson<DeleteUserResult>(
+    return this.requestJson<DeleteUserResult>(
       `/admin/users/${id}`,
       { method: 'DELETE' },
       'Gagal menghapus akun kasir'
@@ -1405,7 +1193,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async getOwnerProfile(signal?: AbortSignal): Promise<PublicUser> {
-    const data = await this.requestAdminJson<{ profile: PublicUser }>(
+    const data = await this.requestJson<{ profile: PublicUser }>(
       '/admin/owner/profile',
       signal ? { signal } : undefined,
       'Gagal memuat profil owner'
@@ -1414,7 +1202,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async updateOwnerProfile(input: AdminUpdateOwnerProfileInput): Promise<PublicUser> {
-    const data = await this.requestAdminJson<{ profile: PublicUser; token?: string }>(
+    const data = await this.requestJson<{ profile: PublicUser; token?: string }>(
       '/admin/owner/profile',
       {
         method: 'PATCH',
@@ -1454,7 +1242,7 @@ export class PosRepository implements IPosRepository {
     if (params?.user_id) qs.set('user_id', params.user_id);
     const query = qs.toString();
 
-    const data = await this.requestAdminJson<{ logs: AttendanceLogEntity[] }>(
+    const data = await this.requestJson<{ logs: AttendanceLogEntity[] }>(
       `/admin/attendance${query ? `?${query}` : ''}`,
       signal ? { signal } : undefined,
       'Gagal memuat laporan absensi kasir'
@@ -1463,7 +1251,7 @@ export class PosRepository implements IPosRepository {
   }
 
   async getAdminCustomers(signal?: AbortSignal): Promise<AdminCustomersByMembershipResponse> {
-    return this.requestAdminJson<AdminCustomersByMembershipResponse>(
+    return this.requestJson<AdminCustomersByMembershipResponse>(
       '/admin/customers',
       signal ? { signal } : undefined,
       'Gagal memuat database pelanggan'
@@ -1489,7 +1277,7 @@ export class PosRepository implements IPosRepository {
     }
     const query = qs.toString();
 
-    return this.requestAdminJson<AdminAnalyticsResponse>(
+    return this.requestJson<AdminAnalyticsResponse>(
       `/admin/reports/analytics${query ? `?${query}` : ''}`,
       signal ? { signal } : undefined,
       'Gagal memuat grafik analitik'
@@ -1506,7 +1294,7 @@ export class PosRepository implements IPosRepository {
     if (to !== undefined) qs.set('to', String(to));
     const query = qs.toString();
 
-    return this.requestAdminJson<RawExportResponse>(
+    return this.requestJson<RawExportResponse>(
       `/admin/reports/raw-export${query ? `?${query}` : ''}`,
       signal ? { signal } : undefined,
       'Gagal memuat laporan penjualan raw'

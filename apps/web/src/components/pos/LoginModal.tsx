@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuthStore } from '../../stores/authStore';
+import { navigateTo } from '../../utils/navigation';
 import { BrandLogo } from '../common/BrandLogo';
 
 interface LoginModalProps {
@@ -43,14 +44,12 @@ export const LoginModal: React.FC<LoginModalProps> = ({ initialIsAuthenticated }
           !currentPath.startsWith('/owner') &&
           !currentPath.startsWith('/admin')
         ) {
-          window.history.pushState({}, '', '/owner');
-          window.dispatchEvent(new PopStateEvent('popstate'));
+          navigateTo('/owner');
         } else if (
           loggedInRole === 'CASHIER' &&
           (currentPath.startsWith('/owner') || currentPath.startsWith('/admin'))
         ) {
-          window.history.pushState({}, '', '/');
-          window.dispatchEvent(new PopStateEvent('popstate'));
+          navigateTo('/');
         }
       }
     } catch {

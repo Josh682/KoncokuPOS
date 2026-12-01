@@ -1,6 +1,8 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AdminDiscountSchema,
+  fromWibDatetimeLocal,
+  toWibDatetimeLocal,
   type DiscountEntity,
   type DiscountScope,
   type DiscountType,
@@ -19,34 +21,6 @@ export interface DiscountsTabProps {
     IPosRepository,
     'createDiscount' | 'updateDiscount' | 'deleteDiscount'
   >;
-}
-
-const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
-
-function toWibDatetimeLocal(ms: number): string {
-  const shifted = new Date(ms + WIB_OFFSET_MS);
-  const y = shifted.getUTCFullYear();
-  const m = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const d = String(shifted.getUTCDate()).padStart(2, '0');
-  const hh = String(shifted.getUTCHours()).padStart(2, '0');
-  const mm = String(shifted.getUTCMinutes()).padStart(2, '0');
-  return `${y}-${m}-${d}T${hh}:${mm}`;
-}
-
-function fromWibDatetimeLocal(val: string): number {
-  const match = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})$/.exec(val.trim());
-  if (!match) return Number.NaN;
-  return (
-    Date.UTC(
-      Number(match[1]),
-      Number(match[2]) - 1,
-      Number(match[3]),
-      Number(match[4]),
-      Number(match[5]),
-      0,
-      0
-    ) - WIB_OFFSET_MS
-  );
 }
 
 interface DiscountModalProps {

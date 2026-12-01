@@ -2,6 +2,7 @@ import React from 'react';
 import type { ReceivablesListResponse } from '@koncoku/shared';
 import { posRepository } from '../services/posRepository';
 import { useAuthStore } from '../stores/authStore';
+import { navigateTo } from '../utils/navigation';
 import { BrandLogo } from '../components/common/BrandLogo';
 import { LoginModal } from '../components/pos/LoginModal';
 import { ReceivablesView } from '../components/receivables/ReceivablesView';
@@ -15,13 +16,6 @@ export const ReceivablesPage: React.FC<ReceivablesPageProps> = ({ initialData = 
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = storeUser || posRepository.getCurrentUser();
   const isLoggedIn = Boolean(isAuthenticated || posRepository.getCurrentUser());
-
-  const navigateTo = (path: string) => {
-    if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', path);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }
-  };
 
   return (
     <div
@@ -45,6 +39,16 @@ export const ReceivablesPage: React.FC<ReceivablesPageProps> = ({ initialData = 
         </div>
 
         <div className="flex flex-wrap items-center gap-2.5">
+          <button
+            type="button"
+            data-testid="receivables-current-button"
+            aria-current="page"
+            onClick={() => navigateTo('/piutang')}
+            className="flex items-center rounded-xl border border-stone-300 bg-stone-200/80 px-3 py-1.5 text-xs font-bold text-stone-900 shadow-xs"
+          >
+            <span>Piutang</span>
+          </button>
+
           <button
             type="button"
             data-testid="receivables-to-history-button"

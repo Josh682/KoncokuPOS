@@ -11,6 +11,7 @@ import {
 import { useCartStore, type CartItem, type CartState } from '../../stores/cartStore';
 import { posRepository } from '../../services/posRepository';
 import { formatRupiah } from '../../utils/format';
+import { navigateTo } from '../../utils/navigation';
 
 export interface ActiveCartPanelProps {
   onEditItem?: (item: CartItem) => void;
@@ -172,10 +173,7 @@ export const ActiveCartPanel: React.FC<ActiveCartPanelProps> = ({
     if (!canCheckout || isSubmitting) return;
     try {
       await submitCheckout(posRepository);
-      if (typeof window !== 'undefined') {
-        window.history.pushState({}, '', '/history');
-        window.dispatchEvent(new PopStateEvent('popstate'));
-      }
+      navigateTo('/history');
     } catch {
       // Error handled in store and displayed in UI
     }

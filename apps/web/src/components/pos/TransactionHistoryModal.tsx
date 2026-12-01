@@ -152,8 +152,12 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
           ) : (
             transactions.map((tx) => {
               const isVoided = tx.status === 'VOIDED';
-              const isVoidPending = tx.status === 'VOID_PENDING';
-              const isCompleted = tx.status === 'COMPLETED';
+              const isVoidExpired =
+                tx.status === 'VOID_PENDING' &&
+                tx.void_expires_at != null &&
+                Date.now() > tx.void_expires_at;
+              const isVoidPending = tx.status === 'VOID_PENDING' && !isVoidExpired;
+              const isCompleted = tx.status === 'COMPLETED' || isVoidExpired;
 
               return (
                 <div

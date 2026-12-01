@@ -231,7 +231,7 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
     expect(html).toContain('Riwayat &amp; Antrean');
   });
 
-  it('renders order_type, membership, CUSTOM item, and discount breakdown on SuccessReceiptModal & PublicReceiptPage', () => {
+  it('renders order_type, CUSTOM item, and discount breakdown without membership badge on SuccessReceiptModal & PublicReceiptPage', () => {
     const v2Receipt: PublicReceiptData = {
       invoice_number: 'KCK-261115-0010',
       created_at: Date.now(),
@@ -280,7 +280,8 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
       />
     );
     expect(modalHtml).toContain('Takeaway');
-    expect(modalHtml).toContain('KOMPENI');
+    expect(modalHtml).not.toContain('KOMPENI');
+    expect(modalHtml).not.toContain('KONCO');
     expect(modalHtml).toContain('CUSTOM');
     expect(modalHtml).toContain('Subtotal Awal');
     expect(modalHtml).toContain('Total Diskon');
@@ -293,7 +294,8 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
       />
     );
     expect(publicHtml).toContain('Takeaway');
-    expect(publicHtml).toContain('KOMPENI');
+    expect(publicHtml).not.toContain('KOMPENI');
+    expect(publicHtml).not.toContain('KONCO');
     expect(publicHtml).toContain('CUSTOM');
     expect(publicHtml).toContain('-Rp 7.000');
 

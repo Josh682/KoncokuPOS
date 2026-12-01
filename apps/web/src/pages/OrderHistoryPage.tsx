@@ -14,8 +14,8 @@ import {
   getWibMonthStartMs,
   todayWibDateStr,
 } from '../utils/format';
+import { navigateTo } from '../utils/navigation';
 import { BrandLogo } from '../components/common/BrandLogo';
-import logoGreen from '../assets/LogoTKK.png';
 import { LoginModal } from '../components/pos/LoginModal';
 import { RequestVoidModal } from '../components/pos/RequestVoidModal';
 import { WaitingVoidApprovalModal } from '../components/pos/WaitingVoidApprovalModal';
@@ -54,6 +54,8 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
     expiresAt: number;
   } | null>(null);
 
+  const [nowMs, setNowMs] = useState<number>(() => Date.now());
+
   const isMountedRef = useRef(true);
   const loadSeqRef = useRef(0);
   const activeLoadControllerRef = useRef<AbortController | null>(null);
@@ -71,13 +73,6 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
     const timer = setTimeout(() => setSuccessToast(null), 4000);
     return () => clearTimeout(timer);
   }, [successToast]);
-
-  const navigateTo = (path: string) => {
-    if (typeof window !== 'undefined') {
-      window.history.pushState({}, '', path);
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    }
-  };
 
   const loadTransactions = useCallback(async (externalSignal?: AbortSignal) => {
     const seq = ++loadSeqRef.current;
@@ -136,6 +131,23 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
   }, [loadTransactions, selectedTxForVoid, activeWaitingVoid]);
 
   // Handle Mark Order as Completed / Selesai
+  useEffect(() => {
+    const pendingExpiries = transactions
+      .filter((tx) => tx.status === 'VOID_PENDING' && typeof tx.void_expires_at === 'number')
+      .map((tx) => tx.void_expires_at as number)
+      .filter((exp) => exp > Date.now());
+    if (pendingExpiries.length === 0) return;
+
+    const nextExpiry = Math.min(...pendingExpiries);
+    const delayMs = Math.max(50, nextExpiry - Date.now() + 100);
+    const timer = setTimeout(() => {
+      setNowMs(Date.now());
+      void loadTransactions();
+    }, delayMs);
+
+    return () => clearTimeout(timer);
+  }, [transactions, loadTransactions]);
+
   const handleCompleteOrder = async (tx: TransactionListItem) => {
     if (completingId) return;
     setCompletingId(tx.id);
@@ -263,6 +275,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
               invoiceNumber: invoice,
               expiresAt,
             });
+            void loadTransactions();
           }}
         />
       )}
@@ -272,10 +285,32 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
           voidRequestId={activeWaitingVoid.voidRequestId}
           invoiceNumber={activeWaitingVoid.invoiceNumber}
           expiresAt={activeWaitingVoid.expiresAt}
-          onClose={() => setActiveWaitingVoid(null)}
+          onClose={() => {
+            setActiveWaitingVoid(null);
+            void loadTransactions();
+          }}
           onVoidCompleted={async () => {
             setActiveWaitingVoid(null);
             await loadTransactions();
+          }}
+          onExpired={() => {
+            setNowMs(Date.now());
+            void loadTransactions();
+          }}
+          onRetryVoid={() => {
+            const target = transactions.find(
+              (t) => t.invoice_number === activeWaitingVoid.invoiceNumber
+            );
+            setActiveWaitingVoid(null);
+            void loadTransactions();
+            if (target) {
+              setSelectedTxForVoid({
+                ...target,
+                status: 'COMPLETED',
+                active_void_request_id: null,
+                void_expires_at: null,
+              });
+            }
           }}
         />
       )}
@@ -300,10 +335,24 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             data-testid="refresh-history-button"
             onClick={() => void loadTransactions()}
             disabled={loading}
-            className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 active:scale-95 transition-all disabled:opacity-50"
+            title={loading ? 'Memuat...' : 'Perbarui'}
+            aria-label="Perbarui"
+            className="flex items-center justify-center rounded-xl border border-stone-200 bg-stone-50 p-2 text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all disabled:opacity-50"
           >
-            <span className={loading ? 'animate-spin' : ''}>🔄</span>
-            <span>{loading ? 'Memuat...' : 'Perbarui'}</span>
+            <svg
+              className={`h-4 w-4 ${loading ? 'animate-spin' : ''}`}
+              fill="none"
+              viewBox="0 0 24 24"
+              stroke="currentColor"
+              aria-hidden="true"
+            >
+              <path
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                strokeWidth={2}
+                d="M4 4v5h.582m15.356 2A8.001 8.001 0 004.582 9m0 0H9m11 11v-5h-.581m0 0a8.003 8.003 0 01-15.357-2m15.357 2H15"
+              />
+            </svg>
           </button>
 
           <button
@@ -313,6 +362,16 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 active:scale-95 transition-all shadow-xs"
           >
             <span>Piutang</span>
+          </button>
+
+          <button
+            type="button"
+            data-testid="history-current-button"
+            aria-current="page"
+            onClick={() => navigateTo('/history')}
+            className="flex items-center rounded-xl border border-stone-300 bg-stone-200/80 px-3 py-1.5 text-xs font-bold text-stone-900 shadow-xs"
+          >
+            <span>Riwayat &amp; Antrean</span>
           </button>
 
           <button
@@ -414,11 +473,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
 
           {processingOrders.length === 0 ? (
             <div className="flex items-center justify-center py-8 select-none pointer-events-none">
-              <img
-                src={logoGreen}
-                alt="Toko Kopi Koncoku"
-                className="h-14 w-auto object-contain opacity-20"
-              />
+              <BrandLogo className="h-14 w-auto object-contain opacity-20" />
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -645,7 +700,11 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                   ) : (
                     completedAuditLog.map((tx) => {
                       const isVoided = tx.status === 'VOIDED';
-                      const isVoidPending = tx.status === 'VOID_PENDING';
+                      const isVoidExpired =
+                        tx.status === 'VOID_PENDING' &&
+                        tx.void_expires_at != null &&
+                        nowMs > tx.void_expires_at;
+                      const isVoidPending = tx.status === 'VOID_PENDING' && !isVoidExpired;
                       const isProcessing = tx.order_status === 'PROCESSING';
 
                       return (
