@@ -101,7 +101,6 @@ export function applyMigrations(
     const candidateSeedPaths = [
       opts.seedPath,
       path.resolve(opts.migrationsDir, '../seeds/seed.sql'),
-      path.join(opts.migrationsDir, 'seed.sql'),
     ].filter((value): value is string => Boolean(value));
 
     const resolvedSeedPath = candidateSeedPaths.find((candidate) => fs.existsSync(candidate));

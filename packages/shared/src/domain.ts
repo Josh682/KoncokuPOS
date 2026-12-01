@@ -461,6 +461,7 @@ export interface PublicReceiptItem {
   discount_amount_snapshot?: number;
   sell_price_snapshot: number;
   subtotal: number;
+  notes?: string;
 }
 
 export interface PublicReceipt {
@@ -469,7 +470,7 @@ export interface PublicReceipt {
   status: TransactionStatus;
   order_type?: OrderType;
   payment_method: PaymentMethod;
-  payment_reference: string | null;
+  payment_reference?: string | null;
   due_date?: string | null; // YYYY-MM-DD (WIB)
   paid_amount?: number;
   remaining_amount?: number;
@@ -477,10 +478,10 @@ export interface PublicReceipt {
   discount_amount?: number;
   discount_id?: string | null;
   total_amount: number;
-  cash_received: number | null;
-  change_amount: number | null;
-  customer_name_snapshot: string | null;
-  customer_phone_snapshot: string | null;
+  cash_received?: number | null;
+  change_amount?: number | null;
+  customer_name_snapshot?: string | null;
+  customer_phone_snapshot?: string | null;
   customer_membership_snapshot?: MembershipType | null;
   cashier_name?: string;
   items: PublicReceiptItem[];

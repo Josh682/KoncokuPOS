@@ -5,9 +5,7 @@ import type {
   ReceivableStatusInfo,
   ReceivableSummaryCards,
 } from './domain';
-
-const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
-const DAY_MS = 24 * 60 * 60 * 1000;
+import { DAY_MS, todayWibDateStr } from './wib';
 
 /**
  * Validates strict YYYY-MM-DD calendar date (e.g., rejects 2026-02-30).
@@ -30,13 +28,7 @@ export function isValidIsoDateString(dateStr: string): boolean {
 /**
  * Returns today's YYYY-MM-DD calendar string in Asia/Jakarta (UTC+7 / WIB).
  */
-export function getTodayWibDateString(nowMs = Date.now()): string {
-  const shifted = new Date(nowMs + WIB_OFFSET_MS);
-  const year = shifted.getUTCFullYear();
-  const month = String(shifted.getUTCMonth() + 1).padStart(2, '0');
-  const day = String(shifted.getUTCDate()).padStart(2, '0');
-  return `${year}-${month}-${day}`;
-}
+export const getTodayWibDateString = todayWibDateStr;
 
 /**
  * Adds or subtracts whole calendar days from a YYYY-MM-DD string.
