@@ -11,7 +11,11 @@ import type {
 } from '@koncoku/shared';
 import { useAuthStore } from '../src/stores/authStore';
 import { OwnerDashboardPage } from '../src/pages/OwnerDashboardPage';
-import { AnalyticsChartsPanel } from '../src/components/owner/AnalyticsChartsPanel';
+import {
+  AnalyticsChartsPanel,
+  computeNiceAxisScale,
+  formatCompactIdr,
+} from '../src/components/owner/AnalyticsChartsPanel';
 import { CatalogImportModal } from '../src/components/owner/CatalogImportModal';
 import { DiscountsTab, DiscountModal } from '../src/components/owner/DiscountsTab';
 import { CustomersTab } from '../src/components/owner/CustomersTab';
@@ -19,6 +23,7 @@ import {
   CashiersAttendanceTab,
   CashierModal,
 } from '../src/components/owner/CashiersAttendanceTab';
+import { OwnerProfileTab } from '../src/components/owner/OwnerProfileTab';
 import { InventoryExpensesSection } from '../src/components/owner/InventoryExpensesSection';
 import { RawExportPanel } from '../src/components/owner/RawExportPanel';
 import { App } from '../src/App';
@@ -37,20 +42,46 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
     posRepository.setAuthToken(null);
   });
 
-  it('renders Username/Password login guard when unauthenticated or not logged in as Owner', () => {
+  it('renders unified LoginModal when unauthenticated and role guard when logged in as CASHIER', () => {
     const html = renderToStaticMarkup(<OwnerDashboardPage />);
 
-    expect(html).toContain('Koncoku Back-Office');
-    expect(html).toContain('Username Owner');
-    expect(html).toContain('Password Owner');
-    expect(html).toContain('Buka Dashboard Owner');
-    expect(html).toContain('Kembali ke Layar Kasir');
+    expect(html).toContain('data-testid="login-modal"');
+    expect(html).toContain('data-testid="login-username-input"');
+    expect(html).toContain('data-testid="login-password-input"');
+    expect(html).toContain('Toko Kopi Koncoku');
+    expect(html).not.toContain('Username Owner');
+    expect(html).not.toContain('Password Owner');
+    expect(html).not.toContain('Buka Dashboard Owner');
+
+    useAuthStore.setState({
+      user: {
+        id: '01931000-0000-7000-8000-000000000002',
+        username: 'kasir',
+        name: 'Kasir Utama',
+        role: 'CASHIER',
+      },
+      token: 'mock-cashier-token',
+      isAuthenticated: true,
+      isLoading: false,
+      error: null,
+    });
+    posRepository.setCurrentUser({
+      id: '01931000-0000-7000-8000-000000000002',
+      username: 'kasir',
+      name: 'Kasir Utama',
+      role: 'CASHIER',
+    });
+    const cashierHtml = renderToStaticMarkup(<OwnerDashboardPage />);
+    expect(cashierHtml).toContain('Akses Khusus Owner');
+    expect(cashierHtml).toContain('Kembali ke Layar Kasir');
+    expect(cashierHtml).not.toContain('data-testid="hero-net-margin-card"');
   });
 
-  it('renders Owner Dashboard with 3 tabs and reports summary when authenticated as OWNER', () => {
+  it('renders Owner Dashboard with tabs and reports summary when authenticated as OWNER', () => {
     useAuthStore.setState({
       user: {
         id: '01931000-0000-7000-8000-000000000001',
+        username: 'owner',
         name: 'Owner Koncoku',
         role: 'OWNER',
       },
@@ -61,18 +92,23 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
     });
     posRepository.setCurrentUser({
       id: '01931000-0000-7000-8000-000000000001',
+      username: 'owner',
       name: 'Owner Koncoku',
       role: 'OWNER',
     });
 
     const html = renderToStaticMarkup(<OwnerDashboardPage initialIsOwner={true} />);
 
-    // Header & Tabs
-    expect(html).toContain('KONCOKU BACK-OFFICE');
-    expect(html).toContain('Ringkasan Laba &amp; HPP');
-    expect(html).toContain('Katalog &amp; Ketersediaan Cepat');
-    expect(html).toContain('Restock &amp; Stok Opname');
-    expect(html).toContain('ROLE: OWNER');
+    // Header & Tabs (iconless tabs & logo typography without ROLE: prefix)
+    expect(html).toContain('Toko Kopi Koncoku');
+    expect(html).toContain('Back-Office');
+    expect(html).not.toContain('KONCOKU BACK-OFFICE');
+    expect(html).toContain('Ringkasan');
+    expect(html).toContain('Katalog');
+    expect(html).toContain('Restock');
+    expect(html).toContain('owner');
+    expect(html).toContain('OWNER');
+    expect(html).not.toContain('ROLE: OWNER');
 
     // Tab 1 Default View: Metric cards
     expect(html).toContain('Total Omzet Kotor');
@@ -86,12 +122,12 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
     expect(html).toContain('TRANSFER BANK');
   });
 
-  it('App component routes /owner and /admin to OwnerDashboardPage', () => {
+  it('App component routes /owner and /admin to OwnerDashboardPage (unified login when unauthenticated)', () => {
     const htmlOwner = renderToStaticMarkup(<App initialPath="/owner" />);
-    expect(htmlOwner).toContain('Koncoku Back-Office');
+    expect(htmlOwner).toContain('data-testid="login-modal"');
 
     const htmlAdmin = renderToStaticMarkup(<App initialPath="/admin" />);
-    expect(htmlAdmin).toContain('Koncoku Back-Office');
+    expect(htmlAdmin).toContain('data-testid="login-modal"');
   });
 
   it('Stage 10 — renders all 6 accessible tabs, Stage 8 net metrics, RawExportPanel & AnalyticsChartsPanel on OwnerDashboardPage', () => {
@@ -120,11 +156,16 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
 
     expect(html).toContain('Belanja Mendadak (Expenses)');
     expect(html).toContain('Net Margin (Laba Bersih)');
+    expect(html).toContain('data-testid="hero-net-margin-card"');
+    expect(html).toContain('data-testid="profit-waterfall-equation"');
+    expect(html).toContain('data-testid="void-audit-badge"');
+    expect(html).toContain('data-testid="global-preset-WEEKLY"');
+    expect(html).toContain('data-testid="payment-filter-QRIS"');
     expect(html).toContain('data-testid="export-raw-excel-button"');
     expect(html).toContain('data-testid="analytics-charts-section"');
   });
 
-  it('Stage 10 — AnalyticsChartsPanel renders Mingguan default, Category/Item filters, Pie & 3-line SVG charts', () => {
+  it('Stage 10 — AnalyticsChartsPanel renders Mingguan default, Category/Item filters, Top-5+Lainnya Donut, and clean Y-axis scale', () => {
     const sampleProducts: ProductEntity[] = [
       {
         id: 'prod-1',
@@ -205,15 +246,93 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
     expect(html).toContain('data-testid="analytics-category-select"');
     expect(html).toContain('data-testid="analytics-item-select"');
     expect(html).toContain('data-testid="analytics-pie-card"');
+    expect(html).toContain('Komposisi Penjualan per Item');
     expect(html).toContain('data-testid="analytics-expense-pie-card"');
-    expect(html).toContain('Pie Chart — Pengeluaran Belanja Dadakan');
+    expect(html).toContain('Komposisi Pengeluaran Belanja Dadakan');
+    expect(html).toContain('data-testid="analytics-expense-search-input"');
+    expect(html).toContain('data-testid="analytics-expense-category-select"');
+    expect(html).toContain('Operasional Toko');
+    expect(html).toContain('Bahan Baku &amp; Stok');
+    expect(html).toContain('Keperluan Lainnya');
     expect(html).toContain('Es Batu Kristal');
     expect(html).toContain('20.000');
     expect(html).toContain('data-testid="analytics-line-card"');
+    expect(html).toContain('Tren Omzet, Pengeluaran &amp; Laba Bersih');
     expect(html).toContain('Omzet');
     expect(html).toContain('Pengeluaran');
     expect(html).toContain('Net Margin');
     expect(html).toContain('250.000');
+    expect(html).not.toContain('Omzet Periode');
+    expect(html).not.toContain('Net Margin Periode');
+  });
+
+  it('Back-Office UX — groups >5 donut items into Top 5 + Lainnya with expand toggle and computes clean human-readable Y-axis ticks', () => {
+    const sevenItems = Array.from({ length: 7 }, (_, i) => ({
+      key: `prod-${i + 1}`,
+      product_id: `prod-${i + 1}`,
+      sku: `SKU-0${i + 1}`,
+      item_name: `Menu Kopi ${i + 1}`,
+      category: 'COFFEE',
+      total_qty: 10 - i,
+      sales_amount: (10 - i) * 25000,
+      percentage: i === 0 ? 25 : 12.5,
+    }));
+
+    const analyticsWithManyItems: AdminAnalyticsResponse = {
+      filters: { period: 'WEEKLY', category: 'ALL', product_id: 'ALL' },
+      axes: { x_unit: 'DAY', y_unit: 'IDR' },
+      period_range: { from: 1762819200000, to: 1763423999999 },
+      pie_chart: sevenItems,
+      expenses_pie_chart: [],
+      line_chart: [
+        {
+          bucket_key: '2026-11-18',
+          label: '18 Nov',
+          start_at: 1763424000000,
+          end_at: 1763510399999,
+          omzet: 1_899_000,
+          expenses: 650_000,
+          net_margin: 1_249_000,
+        },
+      ],
+      totals: {
+        omzet: 1_899_000,
+        cogs: 550_000,
+        operational_expenses: 100_000,
+        expenses: 650_000,
+        net_margin: 1_249_000,
+      },
+    };
+
+    const html = renderToStaticMarkup(
+      <AnalyticsChartsPanel
+        analytics={analyticsWithManyItems}
+        filters={{ period: 'WEEKLY', category: 'ALL', product_id: 'ALL' }}
+        products={[]}
+        isLoading={false}
+        error={null}
+        onChangeFilters={() => undefined}
+        paymentMethod="QRIS"
+        dateRangeLabel="2026-11-13 s/d 2026-11-19"
+      />
+    );
+
+    expect(html).toContain('Lainnya');
+    expect(html).toContain('Lihat semua 7 item');
+    expect(html).toContain('data-testid="analytics-pie-card-expand-toggle"');
+    expect(html).toContain('Metode: QRIS');
+    expect(html).not.toContain('Mengikuti periode aktif');
+
+    // Clean Y-axis scale: 1.899.000 -> [2 jt, 1,5 jt, 1 jt, 500 rb, 0]
+    const scale = computeNiceAxisScale(0, 1_899_000);
+    expect(scale.tickValues).toEqual([2_000_000, 1_500_000, 1_000_000, 500_000, 0]);
+    expect(scale.tickValues.map(formatCompactIdr)).toEqual([
+      'Rp 2 jt',
+      'Rp 1,5 jt',
+      'Rp 1 jt',
+      'Rp 500 rb',
+      'Rp 0',
+    ]);
   });
 
   it('Stage 10 — CatalogImportModal documents 6 mandatory columns including Tipe Inventory & Harga Jual', () => {
@@ -306,10 +425,15 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
       />
     );
     expect(modalHtml).toContain('data-testid="discount-form-dialog"');
-    expect(modalHtml).toContain('Per Menu (Harga Coret)');
-    expect(modalHtml).toContain('Per Keranjang (Checkout)');
-    expect(modalHtml).toContain('Persen (%)');
-    expect(modalHtml).toContain('Rupiah (Rp)');
+    expect(modalHtml).toContain('bg-[#0d4715]');
+    expect(modalHtml).toContain('Per Menu');
+    expect(modalHtml).toContain('Per Keranjang');
+    expect(modalHtml).toContain('Persen');
+    expect(modalHtml).toContain('Rupiah');
+    expect(modalHtml).not.toContain('(Harga Coret)');
+    expect(modalHtml).not.toContain('(Checkout)');
+    expect(modalHtml).not.toContain('(WIB)');
+    expect(modalHtml).not.toContain('Bilangan bulat');
   });
 
   it('Stage 10 — CustomersTab renders 2 membership tables (Konco & Kompeni) sorted total_spent DESC with aria-sort', () => {
@@ -354,6 +478,12 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
 
     expect(html).toContain('Tabel Membership Konco');
     expect(html).toContain('Tabel Membership Kompeni');
+    expect(html).toContain('bg-[#ed7a32]');
+    expect(html).toContain('bg-[#5C3D28]');
+    expect(html).not.toContain('(diurutkan');
+    expect(html).not.toContain('(urutan');
+    expect(html).not.toContain('>KONCO<');
+    expect(html).not.toContain('>KOMPENI<');
     expect(html).toContain('aria-sort="descending"');
     expect(html).toContain('Budi Konco');
     expect(html).toContain('Ani Konco');
@@ -381,6 +511,15 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
         username_snapshot: 'kasir_pagi',
         name_snapshot: 'Sari Kasir',
         login_at: 1763100000000,
+        logout_at: 1763114400000,
+      },
+      {
+        id: 'att-2',
+        user_id: 'kasir-1',
+        username_snapshot: 'kasir_pagi',
+        name_snapshot: 'Sari Kasir',
+        login_at: 1763180000000,
+        logout_at: null,
       },
     ];
 
@@ -396,6 +535,9 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
 
     expect(html).toContain('data-testid="owner-cashiers-section"');
     expect(html).toContain('data-testid="add-cashier-button"');
+    expect(html).toContain('Waktu Login (WIB)');
+    expect(html).toContain('Waktu Logout (WIB)');
+    expect(html).toContain('Belum Logout');
     expect(html).toContain('Sari Kasir');
     expect(html).toContain('kasir_pagi');
 
@@ -427,5 +569,36 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
       <RawExportPanel fromDate="2026-11-01" toDate="2026-11-15" />
     );
     expect(exportHtml).toContain('data-testid="export-raw-excel-button"');
+  });
+
+  it('renders Profil Owner tab and OwnerProfileTab read & update self-profile form', () => {
+    posRepository.setCurrentUser({
+      id: '01931000-0000-7000-8000-000000000001',
+      name: 'Owner Koncoku',
+      username: 'owner',
+      role: 'OWNER',
+    });
+    const dashboardHtml = renderToStaticMarkup(<OwnerDashboardPage initialIsOwner={true} />);
+    expect(dashboardHtml).toContain('data-testid="tab-profile-button"');
+    expect(dashboardHtml).toContain('Profil Owner');
+
+    const profileHtml = renderToStaticMarkup(
+      <OwnerProfileTab
+        initialProfile={{
+          id: '01931000-0000-7000-8000-000000000001',
+          username: 'owner',
+          name: 'Owner Koncoku',
+          role: 'OWNER',
+          is_active: 1,
+          created_at: 1700000000000,
+        }}
+      />
+    );
+    expect(profileHtml).toContain('data-testid="owner-profile-section"');
+    expect(profileHtml).toContain('data-testid="owner-profile-name-input"');
+    expect(profileHtml).toContain('data-testid="owner-profile-username-input"');
+    expect(profileHtml).toContain('data-testid="owner-profile-password-input"');
+    expect(profileHtml).toContain('data-testid="owner-profile-save-button"');
+    expect(profileHtml).not.toContain('data-testid="add-owner-button"');
   });
 });

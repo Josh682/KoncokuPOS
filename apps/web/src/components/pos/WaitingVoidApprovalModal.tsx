@@ -1,5 +1,6 @@
-import React, { useState, useEffect, useRef } from 'react';
+import React, { useState, useEffect, useRef, useCallback } from 'react';
 import { posRepository } from '../../services/posRepository';
+import { computeRemainingSeconds, isAbortError } from '../../utils/async';
 
 interface WaitingVoidApprovalModalProps {
   voidRequestId: string;
@@ -20,70 +21,155 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
   const [isVerifyingOtp, setIsVerifyingOtp] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
   const [statusMessage, setStatusMessage] = useState<string | null>(null);
-  const [isExpired, setIsExpired] = useState<boolean>(false);
-  const [secondsRemaining, setSecondsRemaining] = useState<number>(() => {
-    return Math.max(0, Math.floor((expiresAt - Date.now()) / 1000));
-  });
+  const [isExpired, setIsExpired] = useState<boolean>(() => computeRemainingSeconds(expiresAt) <= 0);
+  const [secondsRemaining, setSecondsRemaining] = useState<number>(() =>
+    computeRemainingSeconds(expiresAt)
+  );
 
-  const pollIntervalRef = useRef<NodeJS.Timeout | null>(null);
-  const timerIntervalRef = useRef<NodeJS.Timeout | null>(null);
+  const pollIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const timerIntervalRef = useRef<ReturnType<typeof setInterval> | null>(null);
+  const completionTimeoutRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const pollAbortRef = useRef<AbortController | null>(null);
+  const isMountedRef = useRef<boolean>(true);
+  const hasCompletedRef = useRef<boolean>(false);
+  const isPollingInFlightRef = useRef<boolean>(false);
+  const onVoidCompletedRef = useRef(onVoidCompleted);
+  onVoidCompletedRef.current = onVoidCompleted;
 
-  // 1. Countdown Timer (5 minutes)
+  const stopAllTimersAndPolling = useCallback(() => {
+    if (timerIntervalRef.current) {
+      clearInterval(timerIntervalRef.current);
+      timerIntervalRef.current = null;
+    }
+    if (pollIntervalRef.current) {
+      clearInterval(pollIntervalRef.current);
+      pollIntervalRef.current = null;
+    }
+    if (pollAbortRef.current) {
+      pollAbortRef.current.abort();
+      pollAbortRef.current = null;
+    }
+  }, []);
+
+  const finishVoidApproval = useCallback(async () => {
+    if (hasCompletedRef.current || !isMountedRef.current) return;
+    hasCompletedRef.current = true;
+    stopAllTimersAndPolling();
+    setStatusMessage('Struk Dibatalkan atas Persetujuan Owner');
+
+    try {
+      await posRepository.syncCatalog();
+    } catch {
+      // Catalog will re-sync cleanly on next refresh even if immediate sync fails
+    }
+
+    if (!isMountedRef.current) return;
+    completionTimeoutRef.current = setTimeout(() => {
+      if (isMountedRef.current) {
+        onVoidCompletedRef.current();
+      }
+    }, 1000);
+  }, [stopAllTimersAndPolling]);
+
   useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      stopAllTimersAndPolling();
+      if (completionTimeoutRef.current) {
+        clearTimeout(completionTimeoutRef.current);
+        completionTimeoutRef.current = null;
+      }
+    };
+  }, [stopAllTimersAndPolling]);
+
+  // 1. Countdown Timer (stops interval once 0 or approved)
+  useEffect(() => {
+    const tick = () => {
+      const remaining = computeRemainingSeconds(expiresAt);
+      setSecondsRemaining(remaining);
+      if (remaining <= 0) {
+        setIsExpired(true);
+        stopAllTimersAndPolling();
+        return false;
+      }
+      return true;
+    };
+
+    if (!tick()) return;
+
     timerIntervalRef.current = setInterval(() => {
-      setSecondsRemaining((prev) => {
-        if (prev <= 1) {
-          setIsExpired(true);
-          return 0;
+      if (!isMountedRef.current || hasCompletedRef.current) {
+        if (timerIntervalRef.current) {
+          clearInterval(timerIntervalRef.current);
+          timerIntervalRef.current = null;
         }
-        return prev - 1;
-      });
+        return;
+      }
+      tick();
     }, 1000);
 
     return () => {
       if (timerIntervalRef.current) {
         clearInterval(timerIntervalRef.current);
+        timerIntervalRef.current = null;
       }
     };
-  }, []);
+  }, [expiresAt, stopAllTimersAndPolling]);
 
-  // 2. Lightweight Polling Every 3 Seconds (Requirement: cleanup clearInterval on unmount)
+  // 2. Lightweight Polling Every 3 Seconds (guarded against overlap & cleaned up on approval/expiry/unmount)
   useEffect(() => {
+    if (isExpired || hasCompletedRef.current) return;
+
     const checkStatus = async () => {
+      if (!isMountedRef.current || hasCompletedRef.current || isPollingInFlightRef.current) {
+        return;
+      }
+      isPollingInFlightRef.current = true;
+      const controller = new AbortController();
+      pollAbortRef.current = controller;
       try {
-        const res = await posRepository.pollVoidStatus(voidRequestId);
+        const res = await posRepository.pollVoidStatus(voidRequestId, controller.signal);
+        if (!isMountedRef.current || controller.signal.aborted) return;
 
         if (res.status === 'APPROVED') {
-          // Owner approved via phone (One-Click)
-          setStatusMessage('Struk Dibatalkan atas Persetujuan Owner');
-
-          // Immediately sync catalog so returned stock is refreshed in local Dexie & UI
-          await posRepository.syncCatalog();
-
-          // Wait brief moment to display success toast then notify parent
-          setTimeout(() => {
-            onVoidCompleted();
-          }, 1000);
+          await finishVoidApproval();
         } else if (res.status === 'EXPIRED') {
           setIsExpired(true);
+          stopAllTimersAndPolling();
         }
       } catch (err) {
-        console.warn('Poll void status check notice:', err);
+        if (!isAbortError(err)) {
+          console.warn('Poll void status check notice:', err);
+        }
+      } finally {
+        isPollingInFlightRef.current = false;
+        if (pollAbortRef.current === controller) {
+          pollAbortRef.current = null;
+        }
       }
     };
 
-    pollIntervalRef.current = setInterval(checkStatus, 3000);
+    pollIntervalRef.current = setInterval(() => {
+      void checkStatus();
+    }, 3000);
 
     return () => {
       if (pollIntervalRef.current) {
         clearInterval(pollIntervalRef.current);
+        pollIntervalRef.current = null;
+      }
+      if (pollAbortRef.current) {
+        pollAbortRef.current.abort();
+        pollAbortRef.current = null;
       }
     };
-  }, [voidRequestId, onVoidCompleted]);
+  }, [voidRequestId, isExpired, finishVoidApproval, stopAllTimersAndPolling]);
 
   // 3. Manual OTP verification by cashier
   const handleVerifyOtp = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isVerifyingOtp || hasCompletedRef.current) return;
     if (!/^\d{6}$/.test(otpCode)) {
       setError('Kode OTP harus 6 digit angka');
       return;
@@ -94,18 +180,17 @@ export const WaitingVoidApprovalModal: React.FC<WaitingVoidApprovalModalProps> =
 
     try {
       await posRepository.verifyVoidOtp(voidRequestId, otpCode);
-      setStatusMessage('Struk Dibatalkan atas Persetujuan Owner');
-
-      // Immediately sync catalog so returned stock is refreshed in local Dexie & UI
-      await posRepository.syncCatalog();
-
-      setTimeout(() => {
-        onVoidCompleted();
-      }, 1000);
+      if (isMountedRef.current) {
+        await finishVoidApproval();
+      }
     } catch (err) {
-      setError((err as Error)?.message || 'Kode OTP tidak sesuai');
+      if (isMountedRef.current) {
+        setError((err as Error)?.message || 'Kode OTP tidak sesuai');
+      }
     } finally {
-      setIsVerifyingOtp(false);
+      if (isMountedRef.current) {
+        setIsVerifyingOtp(false);
+      }
     }
   };
 

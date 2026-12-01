@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback, useMemo } from 'react';
+import React, { useState, useEffect, useCallback, useMemo, useRef } from 'react';
 import {
   type TransactionListItem,
   formatRupiah,
@@ -6,6 +6,10 @@ import {
 } from '@koncoku/shared';
 import { posRepository } from '../services/posRepository';
 import { useAuthStore } from '../stores/authStore';
+import { isAbortError } from '../utils/async';
+import { BrandLogo } from '../components/common/BrandLogo';
+import logoGreen from '../assets/LogoTKK.png';
+import { LoginModal } from '../components/pos/LoginModal';
 import { RequestVoidModal } from '../components/pos/RequestVoidModal';
 import { WaitingVoidApprovalModal } from '../components/pos/WaitingVoidApprovalModal';
 
@@ -20,7 +24,9 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
   initialTransactions = [],
 }) => {
   const storeUser = useAuthStore((s) => s.user);
+  const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
   const user = storeUser || posRepository.getCurrentUser();
+  const isLoggedIn = Boolean(isAuthenticated || posRepository.getCurrentUser());
 
   const [transactions, setTransactions] = useState<TransactionListItem[]>(initialTransactions);
   const [loading, setLoading] = useState(false);
@@ -41,6 +47,24 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
     expiresAt: number;
   } | null>(null);
 
+  const isMountedRef = useRef(true);
+  const loadSeqRef = useRef(0);
+  const activeLoadControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      activeLoadControllerRef.current?.abort();
+    };
+  }, []);
+
+  useEffect(() => {
+    if (!successToast) return;
+    const timer = setTimeout(() => setSuccessToast(null), 4000);
+    return () => clearTimeout(timer);
+  }, [successToast]);
+
   const navigateTo = (path: string) => {
     if (typeof window !== 'undefined') {
       window.history.pushState({}, '', path);
@@ -48,39 +72,81 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
     }
   };
 
-  const loadTransactions = useCallback(async () => {
+  const loadTransactions = useCallback(async (externalSignal?: AbortSignal) => {
+    const seq = ++loadSeqRef.current;
+    activeLoadControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeLoadControllerRef.current = controller;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
     setLoading(true);
     try {
-      const items = await posRepository.getTransactions(100);
+      const items = await posRepository.getTransactions(100, controller.signal);
+      if (!isMountedRef.current || controller.signal.aborted || seq !== loadSeqRef.current) return;
       setTransactions(items);
     } catch (err) {
+      if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) return;
       setErrorToast((err as Error)?.message || 'Gagal memuat riwayat transaksi');
     } finally {
-      setLoading(false);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (activeLoadControllerRef.current === controller) {
+        activeLoadControllerRef.current = null;
+      }
+      if (isMountedRef.current && seq === loadSeqRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    loadTransactions();
-    // Auto refresh active queue every 10 seconds
-    const interval = setInterval(loadTransactions, 10000);
-    return () => clearInterval(interval);
-  }, [loadTransactions]);
+    const controller = new AbortController();
+    void loadTransactions(controller.signal);
+
+    // Pause background polling while cashier is submitting or waiting on Void modals
+    if (selectedTxForVoid || activeWaitingVoid) {
+      return () => {
+        controller.abort();
+      };
+    }
+
+    const interval = setInterval(() => {
+      void loadTransactions(controller.signal);
+    }, 10000);
+    return () => {
+      controller.abort();
+      clearInterval(interval);
+    };
+  }, [loadTransactions, selectedTxForVoid, activeWaitingVoid]);
 
   // Handle Mark Order as Completed / Selesai
   const handleCompleteOrder = async (tx: TransactionListItem) => {
+    if (completingId) return;
     setCompletingId(tx.id);
     setErrorToast(null);
     try {
       const res = await posRepository.completeOrder(tx.id);
+      if (!isMountedRef.current) return;
       setSuccessToast(
         `Pesanan ${tx.invoice_number} selesai diserahkan ke customer (${res.duration_minutes} menit)!`
       );
       await loadTransactions();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setErrorToast((err as Error)?.message || 'Gagal menyelesaikan pesanan');
     } finally {
-      setCompletingId(null);
+      if (isMountedRef.current) {
+        setCompletingId(null);
+      }
     }
   };
 
@@ -147,7 +213,8 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
   }, [transactions, processingOrders]);
 
   return (
-    <div className="h-screen max-h-screen overflow-hidden bg-stone-100 font-sans text-stone-900 flex flex-col select-none">
+    <div className="h-screen max-h-screen overflow-hidden bg-[#F4F0E8] font-sans text-stone-900 flex flex-col select-none">
+      {!isLoggedIn && <LoginModal />}
       {/* Toast Notification */}
       {successToast && (
         <div className="fixed top-4 right-4 z-50 flex items-center gap-2 rounded-2xl bg-emerald-600 px-4 py-3 text-xs font-bold text-white shadow-xl animate-in fade-in slide-in-from-top-4">
@@ -208,14 +275,12 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
       )}
 
       {/* Top Navbar */}
-      <header className="flex-shrink-0 z-30 flex items-center justify-between border-b border-stone-200 bg-white px-6 py-3.5 shadow-xs">
+      <header className="flex-shrink-0 z-30 flex items-center justify-between border-b border-stone-200 bg-white px-6 py-3 shadow-xs">
         <div className="flex items-center gap-3">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-stone-900 text-sm font-black text-white shadow-xs font-mono">
-            KC
-          </div>
-          <div>
-            <h1 className="text-base font-black tracking-tight text-stone-900 leading-none">
-              RIWAYAT &amp; ANTREAN PESANAN
+          <BrandLogo className="h-9 w-auto object-contain" />
+          <div className="border-l border-stone-200 pl-3">
+            <h1 className="text-sm font-black tracking-tight text-stone-900 leading-none uppercase">
+              Riwayat &amp; Antrean Pesanan
             </h1>
             <span className="text-[11px] font-medium text-stone-600">
               Bar / Kitchen Queue &amp; Log Audit Struk Selesai
@@ -227,7 +292,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
           <button
             type="button"
             data-testid="refresh-history-button"
-            onClick={loadTransactions}
+            onClick={() => void loadTransactions()}
             disabled={loading}
             className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 active:scale-95 transition-all disabled:opacity-50"
           >
@@ -235,20 +300,14 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             <span>{loading ? 'Memuat...' : 'Perbarui'}</span>
           </button>
 
-          {/* If Owner: Tombol Kembali ke Halaman Owner */}
-          {user?.role === 'OWNER' && (
-            <button
-              type="button"
-              data-testid="history-back-to-owner-button"
-              onClick={() => navigateTo('/owner')}
-              className="flex items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-100 px-3 py-1.5 text-xs font-black text-amber-950 hover:bg-amber-200 active:scale-95 transition-all shadow-xs"
-              title="Kembali ke Dashboard Owner (Back-Office)"
-            >
-              <span>←</span>
-              <span>👑</span>
-              <span>Kembali ke Halaman Owner</span>
-            </button>
-          )}
+          <button
+            type="button"
+            data-testid="history-to-receivables-button"
+            onClick={() => navigateTo('/piutang')}
+            className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 active:scale-95 transition-all shadow-xs"
+          >
+            <span>Piutang</span>
+          </button>
 
           <button
             type="button"
@@ -256,14 +315,15 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
             onClick={() => navigateTo('/')}
             className="flex items-center gap-1.5 rounded-xl bg-stone-900 px-4 py-2 text-xs font-bold text-white shadow-xs hover:bg-stone-800 active:scale-95 transition-all"
           >
-            <span>🖥️</span>
             <span>Kembali ke Layar Kasir</span>
           </button>
 
           <div className="text-right border-l border-stone-200 pl-3">
-            <div className="text-xs font-bold text-stone-900">{user?.name || 'Kasir'}</div>
-            <div className="text-[10px] text-stone-600 font-mono">
-              ROLE: {user?.role || 'CASHIER'}
+            <div className="text-xs font-bold text-stone-900">
+              {user?.username || user?.name || 'kasir'}
+            </div>
+            <div className="text-[10px] text-coffee-700 font-mono font-semibold">
+              {user?.role || 'CASHIER'}
             </div>
           </div>
         </div>
@@ -274,54 +334,54 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
         {/* Metric Cards Banner */}
         <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
           {/* Active Queue Count */}
-          <div className="rounded-3xl border border-amber-200 bg-amber-50/70 p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-bold text-amber-800 uppercase tracking-wider">
+          <div className="rounded-3xl border border-[#F9CCAC] bg-[#FEF5EE] p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-bold text-[#b34f14] uppercase tracking-wider">
               <span>Sedang Diproses</span>
-              <span className="flex h-2.5 w-2.5 rounded-full bg-amber-500 animate-pulse" />
+              <span className="flex h-2.5 w-2.5 rounded-full bg-[#ed7a32] animate-pulse" />
             </div>
-            <div className="mt-2 text-2xl font-black text-amber-900">
+            <div className="mt-2 text-2xl font-black text-[#141414]">
               {stats.activeCount} <span className="text-sm font-semibold">Pesanan</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-amber-700 font-medium">
+            <div className="mt-0.5 text-[11px] text-[#8f3f12] font-medium">
               Menunggu diserahkan ke customer
             </div>
           </div>
 
           {/* Selesai Hari Ini */}
-          <div className="rounded-3xl border border-emerald-200 bg-emerald-50/70 p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-bold text-emerald-800 uppercase tracking-wider">
+          <div className="rounded-3xl border border-[#B5D4B8] bg-white p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-bold text-[#0d4715] uppercase tracking-wider">
               <span>Selesai Diserahkan</span>
               <span>✓</span>
             </div>
-            <div className="mt-2 text-2xl font-black text-emerald-900">
+            <div className="mt-2 text-2xl font-black text-[#0d4715]">
               {stats.completedCount} <span className="text-sm font-semibold">Pesanan</span>
             </div>
-            <div className="mt-0.5 text-[11px] text-emerald-700 font-medium">
+            <div className="mt-0.5 text-[11px] text-[#1D6B29] font-medium">
               Tercatat di log audit utama
             </div>
           </div>
 
           {/* Rata-rata Durasi Selesai (Lead Time) */}
-          <div className="rounded-3xl border border-blue-200 bg-blue-50/70 p-4 shadow-xs">
-            <div className="flex items-center justify-between text-xs font-bold text-blue-800 uppercase tracking-wider">
+          <div className="rounded-3xl border border-[#DFCFC0] bg-[#F8F4EE] p-4 shadow-sm">
+            <div className="flex items-center justify-between text-xs font-bold text-[#5C3D28] uppercase tracking-wider">
               <span>Rata-Rata Lead Time</span>
               <span>⏱️</span>
             </div>
-            <div className="mt-2 text-2xl font-black text-blue-900">
+            <div className="mt-2 text-2xl font-black text-[#352216]">
               {stats.avgMinutes > 0 ? `${stats.avgMinutes} Menit` : '< 1 Menit'}
             </div>
-            <div className="mt-0.5 text-[11px] text-blue-700 font-medium">
+            <div className="mt-0.5 text-[11px] text-[#6F4E37] font-medium">
               Waktu masuk s/d selesai
             </div>
           </div>
 
           {/* Total Omzet Selesai */}
-          <div className="rounded-3xl border border-stone-200 bg-white p-4 shadow-xs">
+          <div className="rounded-3xl border border-[#E5DDD0] bg-white p-4 shadow-sm">
             <div className="flex items-center justify-between text-xs font-bold text-stone-600 uppercase tracking-wider">
               <span>Omzet Pesanan Selesai</span>
               <span>💵</span>
             </div>
-            <div className="mt-2 text-xl font-black text-stone-900 truncate">
+            <div className="mt-2 text-xl font-black text-[#141414] truncate">
               {formatRupiah(stats.totalOmzet)}
             </div>
             <div className="mt-0.5 text-[11px] text-stone-600 font-medium">
@@ -347,14 +407,12 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
           </div>
 
           {processingOrders.length === 0 ? (
-            <div className="rounded-3xl border border-dashed border-stone-300 bg-white p-8 text-center text-stone-600 shadow-xs">
-              <div className="text-3xl mb-2">🎉</div>
-              <p className="text-sm font-bold text-stone-800">
-                Semua pesanan telah selesai dibuat dan diserahkan!
-              </p>
-              <p className="text-xs text-stone-600 mt-1">
-                Pesanan baru dari kasir otomatis masuk ke antrean ini dengan status &quot;Diproses&quot;.
-              </p>
+            <div className="flex items-center justify-center py-8 select-none pointer-events-none">
+              <img
+                src={logoGreen}
+                alt="Toko Kopi Koncoku"
+                className="h-14 w-auto object-contain opacity-20"
+              />
             </div>
           ) : (
             <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
@@ -384,7 +442,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                               <span
                                 className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
                                   tx.customer_membership_snapshot === 'KOMPENI'
-                                    ? 'bg-indigo-100 text-indigo-800'
+                                    ? 'bg-coffee-100 text-coffee-800'
                                     : 'bg-amber-100 text-amber-800'
                                 }`}
                               >
@@ -581,6 +639,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                   ) : (
                     completedAuditLog.map((tx) => {
                       const isVoided = tx.status === 'VOIDED';
+                      const isVoidPending = tx.status === 'VOID_PENDING';
                       const isProcessing = tx.order_status === 'PROCESSING';
 
                       return (
@@ -608,7 +667,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 <span
                                   className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
                                     tx.customer_membership_snapshot === 'KOMPENI'
-                                      ? 'bg-indigo-100 text-indigo-800'
+                                      ? 'bg-coffee-100 text-coffee-800'
                                       : 'bg-amber-100 text-amber-800'
                                   }`}
                                 >
@@ -649,6 +708,14 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                               <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 border border-rose-200 px-2.5 py-1 text-[11px] font-bold text-rose-700">
                                 <span>✕</span>
                                 <span>Dibatalkan</span>
+                              </span>
+                            ) : isVoidPending ? (
+                              <span
+                                data-testid={`status-badge-void-pending-${tx.id}`}
+                                className="inline-flex items-center gap-1 rounded-full bg-amber-50 border border-amber-300 px-2.5 py-1 text-[11px] font-bold text-amber-800"
+                              >
+                                <span>⏳</span>
+                                <span>Menunggu Void</span>
                               </span>
                             ) : isProcessing ? (
                               <span
@@ -693,7 +760,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 return (
                                   <span
                                     data-testid={`duration-completed-${tx.id}`}
-                                    className="inline-flex items-center gap-1 rounded-full bg-blue-50 border border-blue-200 px-2.5 py-0.5 text-[10px] font-bold text-blue-800 font-mono"
+                                    className="inline-flex items-center gap-1 rounded-full bg-coffee-50 border border-coffee-200 px-2.5 py-0.5 text-[10px] font-bold text-coffee-800 font-mono"
                                   >
                                     <span>⏱️</span>
                                     <span>{durationMinutes < 1 ? '< 1 menit' : `${durationMinutes} menit`}</span>
@@ -706,7 +773,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                           {/* 7. Aksi Pesanan: Selesaikan / Struk / Void */}
                           <td className="py-3 px-4 text-center">
                             <div className="flex items-center justify-center gap-1.5">
-                              {isProcessing && !isVoided && (
+                              {isProcessing && !isVoided && !isVoidPending && (
                                 <button
                                   type="button"
                                   data-testid={`table-btn-complete-${tx.id}`}
@@ -729,7 +796,31 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 Struk
                               </a>
 
-                              {!isVoided && (
+                              {isVoidPending ? (
+                                tx.active_void_request_id ? (
+                                  <button
+                                    type="button"
+                                    data-testid={`check-pending-void-btn-${tx.invoice_number}`}
+                                    onClick={() =>
+                                      setActiveWaitingVoid({
+                                        voidRequestId: tx.active_void_request_id!,
+                                        invoiceNumber: tx.invoice_number,
+                                        expiresAt: tx.void_expires_at ?? Date.now() + 300_000,
+                                      })
+                                    }
+                                    className="rounded-xl border border-amber-300 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-800 hover:bg-amber-100 transition-all"
+                                  >
+                                    Cek / OTP
+                                  </button>
+                                ) : (
+                                  <span
+                                    data-testid={`void-pending-label-${tx.invoice_number}`}
+                                    className="rounded-xl border border-amber-200 bg-amber-50 px-2.5 py-1 text-[11px] font-bold text-amber-700"
+                                  >
+                                    Menunggu Void
+                                  </span>
+                                )
+                              ) : !isVoided ? (
                                 <button
                                   type="button"
                                   onClick={() => setSelectedTxForVoid(tx)}
@@ -737,7 +828,7 @@ export const OrderHistoryPage: React.FC<OrderHistoryPageProps> = ({
                                 >
                                   Void
                                 </button>
-                              )}
+                              ) : null}
                             </div>
                           </td>
                         </tr>

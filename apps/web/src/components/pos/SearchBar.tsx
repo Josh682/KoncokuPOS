@@ -2,16 +2,13 @@ import React, { useState, useEffect, useRef } from 'react';
 
 interface SearchBarProps {
   onSearchChange: (query: string) => void;
-  onSync: () => Promise<void>;
-  syncVersion: number;
-  isSyncing: boolean;
+  onSync?: () => Promise<void>;
+  syncVersion?: number;
+  isSyncing?: boolean;
 }
 
 export const SearchBar: React.FC<SearchBarProps> = ({
   onSearchChange,
-  onSync,
-  syncVersion,
-  isSyncing,
 }) => {
   const [inputValue, setInputValue] = useState('');
   const inputRef = useRef<HTMLInputElement>(null);
@@ -84,8 +81,8 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           type="text"
           value={inputValue}
           onChange={(e) => setInputValue(e.target.value)}
-          placeholder="Cari nama kopi, SKU... (Tekan '/' untuk fokus)"
-          className="w-full rounded-xl border border-stone-200 bg-white py-2 pl-9 pr-14 text-sm text-stone-900 placeholder-stone-600 shadow-sm transition-all focus:border-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-900"
+          placeholder="Cari menu"
+          className="w-full rounded-xl border border-stone-200 bg-white py-2 pl-9 pr-14 text-sm text-stone-900 placeholder-stone-500 shadow-sm transition-all focus:border-stone-900 focus:outline-none focus:ring-1 focus:ring-stone-900"
         />
 
         {/* Clear or Shortcut badge */}
@@ -110,23 +107,6 @@ export const SearchBar: React.FC<SearchBarProps> = ({
           )}
         </div>
       </div>
-
-      {/* Sync Button & Status Badge */}
-      <button
-        type="button"
-        data-testid="sync-catalog-button"
-        onClick={() => onSync()}
-        disabled={isSyncing}
-        title="Sinkronisasi katalog dengan server"
-        className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-white px-3 py-2 text-xs font-medium text-stone-700 shadow-sm transition-all hover:bg-stone-50 active:scale-95 disabled:opacity-50"
-      >
-        <span
-          className={`h-2 w-2 rounded-full ${
-            isSyncing ? 'bg-amber-400 animate-ping' : 'bg-emerald-500'
-          }`}
-        />
-        <span>{isSyncing ? 'Syncing...' : `Sync OK (v${syncVersion})`}</span>
-      </button>
     </div>
   );
 };

@@ -11,6 +11,7 @@ import type {
 } from '@koncoku/shared';
 import { KoncokuLocalDB } from '../src/db/localDb';
 import { PosRepository } from '../src/services/posRepository';
+import { isAbortError } from '../src/utils/async';
 
 // Configure fake-indexeddb for Dexie in Node test environment
 Dexie.dependencies.indexedDB = indexedDB;
@@ -576,6 +577,57 @@ describe('Stage 3 — PosRepository & Zero-Latency Dexie Operations', () => {
 
       const savedCust = await db.customers.where('phone').equals('6281234567890').first();
       expect(savedCust?.membership_type).toBe('KOMPENI');
+    });
+
+    it('removes the exact window online listener on destroy()', async () => {
+      const addEventListener = vi.fn();
+      const removeEventListener = vi.fn();
+      vi.stubGlobal('window', {
+        addEventListener,
+        removeEventListener,
+      });
+
+      const localTestDb = new KoncokuLocalDB(`koncoku_destroy_${Date.now()}`);
+      try {
+        const instance = new PosRepository(localTestDb, 'https://pos.test.local/api');
+        expect(addEventListener).toHaveBeenCalledTimes(1);
+        expect(addEventListener).toHaveBeenCalledWith('online', expect.any(Function));
+        const registeredHandler = addEventListener.mock.calls[0]?.[1];
+
+        instance.destroy();
+        expect(removeEventListener).toHaveBeenCalledTimes(1);
+        expect(removeEventListener).toHaveBeenCalledWith('online', registeredHandler);
+      } finally {
+        vi.unstubAllGlobals();
+        await localTestDb.delete();
+      }
+    });
+
+    it('forwards AbortSignal to fetch and rethrows AbortError on read endpoints', async () => {
+      const controller = new AbortController();
+      controller.abort();
+
+      mockFetch.mockImplementation((_url: string, init?: RequestInit) => {
+        if (init?.signal?.aborted) {
+          const abortErr = new Error('The operation was aborted');
+          abortErr.name = 'AbortError';
+          return Promise.reject(abortErr);
+        }
+        return Promise.resolve({ ok: true, json: async () => ({}) });
+      });
+
+      await expect(repo.getTransactions(20, controller.signal)).rejects.toSatisfy(isAbortError);
+      await expect(
+        repo.getReceivables('ALL', 'maju', controller.signal)
+      ).rejects.toSatisfy(isAbortError);
+      await expect(
+        repo.getVoidApproveInfo('tok-123', controller.signal)
+      ).rejects.toSatisfy(isAbortError);
+
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://pos.test.local/api/transactions?limit=20',
+        expect.objectContaining({ signal: controller.signal })
+      );
     });
   });
 });

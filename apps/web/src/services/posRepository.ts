@@ -34,12 +34,21 @@ import {
   type PublicUser,
   type AdminCreateUserInput,
   type AdminUpdateUserInput,
+  type AdminUpdateOwnerProfileInput,
   type AttendanceLogEntity,
   type AdminBulkImportProductItem,
   type AdminCustomersByMembershipResponse,
   type AdminAnalyticsResponse,
   type AnalyticsFilterQuery,
+  type PaymentMethod,
   type RawExportRow,
+  type ReceivableFilter,
+  type ReceivablesListResponse,
+  type ReceivableDetailResponse,
+  type RecordReceivablePaymentInput,
+  type RecordReceivablePaymentResponse,
+  type UpdateDueDateInput,
+  type UpdateDueDateResponse,
   normalizeIndonesianPhone,
   generateUUIDv7,
   isCustomCartItem,
@@ -47,7 +56,8 @@ import {
   resolveBestProductDiscount,
   resolveBestCartDiscount,
 } from '@koncoku/shared';
-import { KoncokuLocalDB, localDb } from '../db/localDb';
+import { KoncokuLocalDB, localDb, type OfflineTxQueueItem } from '../db/localDb';
+import { isAbortError } from '../utils/async';
 
 export type ProductFilterCategory = ProductCategory | 'ALL';
 
@@ -98,6 +108,8 @@ export interface AuthUserInfo {
   role: 'OWNER' | 'CASHIER';
 }
 
+export type { RecordReceivablePaymentResponse, UpdateDueDateResponse };
+
 export interface IPosRepository {
   // Katalog & Sinkronisasi Lokal (<10ms read dari Dexie.js)
   syncCatalogIfNeeded(): Promise<SyncCatalogResult>;
@@ -112,8 +124,9 @@ export interface IPosRepository {
   submitTransaction(payload: CreateTransactionInput): Promise<PublicReceiptData>;
   submitCheckout(payload: CreateTransactionInput): Promise<PublicReceiptData>;
   createExpense(input: CreateExpenseInput): Promise<ExpenseEntity>;
-  getExpenses(from?: number, to?: number): Promise<ExpensesListResponse>;
-  getTransactions(limit?: number): Promise<TransactionListItem[]>;
+  getExpenses(from?: number, to?: number, signal?: AbortSignal): Promise<ExpensesListResponse>;
+  voidExpense(expenseId: string): Promise<ExpenseEntity>;
+  getTransactions(limit?: number, signal?: AbortSignal): Promise<TransactionListItem[]>;
   completeOrder(transactionId: string): Promise<{
     success: boolean;
     id: string;
@@ -122,21 +135,31 @@ export interface IPosRepository {
     order_completed_at: number;
     duration_minutes: number;
   }>;
-  getPublicReceipt(invoice: string): Promise<PublicReceiptData>;
+  getPublicReceipt(invoice: string, signal?: AbortSignal): Promise<PublicReceiptData>;
 
   // Antrean Offline (Offline Resilience)
   flushOfflineQueue(): Promise<{ syncedCount: number; failedCount: number; errors: string[] }>;
   getOfflineQueueCount(): Promise<number>;
+  getOfflineQueueSummary(): Promise<{ pendingCount: number; failedCount: number }>;
+  getFailedOfflineTransactions(): Promise<OfflineTxQueueItem[]>;
+  retryFailedOfflineTransaction(
+    idempotencyKey: string
+  ): Promise<{ syncedCount: number; failedCount: number; errors: string[] }>;
+  discardFailedOfflineTransaction(idempotencyKey: string): Promise<void>;
+  updateShiftProductAvailability(id: string, input: ShiftAvailabilityUpdateInput): Promise<LocalProduct>;
 
   // Alur Pembatalan (Void)
   requestVoid(payload: CreateVoidRequestInput): Promise<VoidRequestResult>;
   verifyVoidOtp(voidRequestId: string, otpCode: string): Promise<{ status: 'VOIDED' }>;
-  pollVoidStatus(voidRequestId: string): Promise<{ status: VoidRequestStatus; invoiceNumber?: string }>;
-  getVoidApproveInfo(token: string): Promise<VoidApproveInfoResponse>;
+  pollVoidStatus(
+    voidRequestId: string,
+    signal?: AbortSignal
+  ): Promise<{ status: VoidRequestStatus; invoiceNumber?: string }>;
+  getVoidApproveInfo(token: string, signal?: AbortSignal): Promise<VoidApproveInfoResponse>;
   approveVoidOneClick(token: string): Promise<{ status: 'VOIDED'; message: string }>;
 
   // Owner Back-Office APIs
-  getAdminProducts(): Promise<ProductEntity[]>;
+  getAdminProducts(signal?: AbortSignal): Promise<ProductEntity[]>;
   createProduct(input: AdminCreateProductInput): Promise<ProductEntity>;
   updateProduct(id: string, input: AdminUpdateProductInput): Promise<ProductEntity>;
   adjustInventory(input: AdminInventoryAdjustInput): Promise<{
@@ -148,24 +171,52 @@ export interface IPosRepository {
     notes?: string | null;
   }>;
   uploadImage(file: Blob | File): Promise<{ url: string; key: string }>;
-  getAdminReportSummary(from?: number, to?: number): Promise<AdminReportSummary>;
+  getAdminReportSummary(from?: number, to?: number, signal?: AbortSignal): Promise<AdminReportSummary>;
   bulkImportProducts(items: AdminBulkImportProductItem[]): Promise<BulkImportProductsResult>;
-  getAdminDiscounts(): Promise<DiscountEntity[]>;
+  getAdminDiscounts(signal?: AbortSignal): Promise<DiscountEntity[]>;
   createDiscount(input: AdminDiscountInput): Promise<DiscountEntity>;
   updateDiscount(id: string, input: AdminUpdateDiscountInput): Promise<DiscountEntity>;
   deleteDiscount(id: string): Promise<DeleteDiscountResult>;
-  getAdminUsers(): Promise<PublicUser[]>;
+  getAdminUsers(signal?: AbortSignal): Promise<PublicUser[]>;
   createCashierUser(input: AdminCreateUserInput): Promise<PublicUser>;
   updateCashierUser(id: string, input: AdminUpdateUserInput): Promise<PublicUser>;
   deleteCashierUser(id: string): Promise<DeleteUserResult>;
-  getAttendanceLogs(params?: {
-    from?: number;
-    to?: number;
-    user_id?: string;
-  }): Promise<AttendanceLogEntity[]>;
-  getAdminCustomers(): Promise<AdminCustomersByMembershipResponse>;
-  getAdminAnalytics(filters?: Partial<AnalyticsFilterQuery>): Promise<AdminAnalyticsResponse>;
-  getRawReportExport(from?: number, to?: number): Promise<RawExportResponse>;
+  getOwnerProfile(signal?: AbortSignal): Promise<PublicUser>;
+  updateOwnerProfile(input: AdminUpdateOwnerProfileInput): Promise<PublicUser>;
+  getAttendanceLogs(
+    params?: {
+      from?: number;
+      to?: number;
+      user_id?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<AttendanceLogEntity[]>;
+  getAdminCustomers(signal?: AbortSignal): Promise<AdminCustomersByMembershipResponse>;
+  getAdminAnalytics(
+    filters?: Partial<AnalyticsFilterQuery> & {
+      from?: number;
+      to?: number;
+      payment_method?: PaymentMethod | 'ALL';
+    },
+    signal?: AbortSignal
+  ): Promise<AdminAnalyticsResponse>;
+  getRawReportExport(from?: number, to?: number, signal?: AbortSignal): Promise<RawExportResponse>;
+
+  // Daftar Piutang & Pembayaran Tempo (Kasir & Owner)
+  getReceivables(
+    filter?: ReceivableFilter,
+    search?: string,
+    signal?: AbortSignal
+  ): Promise<ReceivablesListResponse>;
+  getReceivableDetail(transactionId: string, signal?: AbortSignal): Promise<ReceivableDetailResponse>;
+  recordReceivablePayment(
+    transactionId: string,
+    input: RecordReceivablePaymentInput
+  ): Promise<RecordReceivablePaymentResponse>;
+  updateReceivableDueDate(
+    transactionId: string,
+    input: UpdateDueDateInput
+  ): Promise<UpdateDueDateResponse>;
 
   // Autentikasi Kasir/Owner & Sesi
   login(username: string, password: string): Promise<{ token: string; user: AuthUserInfo }>;
@@ -178,6 +229,10 @@ export interface IPosRepository {
 
 const STORAGE_KEY_TOKEN = 'koncoku_auth_token';
 const STORAGE_KEY_USER = 'koncoku_auth_user';
+const DEFAULT_API_BASE_URL =
+  (typeof import.meta !== 'undefined' &&
+    (import.meta as unknown as { env?: Record<string, string> }).env?.VITE_API_BASE_URL) ||
+  '/api';
 
 /**
  * PosRepository Implementation
@@ -188,16 +243,36 @@ export class PosRepository implements IPosRepository {
   public readonly apiBaseUrl: string;
   private authToken: string | null = null;
   private currentUser: AuthUserInfo | null = null;
+  private flushPromise: Promise<{ syncedCount: number; failedCount: number; errors: string[] }> | null =
+    null;
+  private staleSyncRecovered = false;
+  private readonly handleOnline = (): void => {
+    this.flushOfflineQueue().catch(() => {});
+  };
 
-  constructor(db: KoncokuLocalDB = localDb, apiBaseUrl = '/api') {
+  constructor(db: KoncokuLocalDB = localDb, apiBaseUrl = DEFAULT_API_BASE_URL) {
     this.db = db;
-    this.apiBaseUrl = apiBaseUrl;
+    this.apiBaseUrl = apiBaseUrl.replace(/\/$/, '');
     this.loadPersistedAuth();
 
     if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
-      window.addEventListener('online', () => {
-        this.flushOfflineQueue().catch(() => {});
-      });
+      window.addEventListener('online', this.handleOnline);
+    }
+  }
+
+  public destroy(): void {
+    if (typeof window !== 'undefined' && typeof window.removeEventListener === 'function') {
+      window.removeEventListener('online', this.handleOnline);
+    }
+  }
+
+  private handleUnauthorizedResponse(status: number): void {
+    if (status === 401 && this.authToken) {
+      this.setAuthToken(null);
+      this.setCurrentUser(null);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(new CustomEvent('koncoku:unauthorized'));
+      }
     }
   }
 
@@ -272,8 +347,24 @@ export class PosRepository implements IPosRepository {
   }
 
   public logout(): void {
+    const prevToken = this.authToken;
+    const prevUser = this.currentUser;
+
     this.setAuthToken(null);
     this.setCurrentUser(null);
+
+    if (prevToken && prevUser?.role === 'CASHIER' && typeof fetch === 'function') {
+      void fetch(`${this.apiBaseUrl}/auth/logout`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${prevToken}`,
+        },
+        keepalive: true,
+      }).catch(() => {
+        // Silent attendance logout: never block client logout when offline
+      });
+    }
   }
 
   private getAuthHeaders(): Record<string, string> {
@@ -341,29 +432,66 @@ export class PosRepository implements IPosRepository {
         }
       );
 
+      if (!response) {
+        return { updated: false, version: localVersion };
+      }
+
       // 1. Zero-Read 304 Not Modified
       if (response.status === 304) {
         return { updated: false, version: localVersion };
       }
 
       if (!response.ok) {
+        this.handleUnauthorizedResponse(response.status);
         throw new Error(`Catalog sync failed with HTTP status ${response.status}`);
       }
 
-      // 2. 200 OK — Atomic bulk update to Dexie.js
+      // 2. 200 OK — Atomic bulk update to Dexie.js (preserving pending offline tracked-stock deductions)
       const data = (await response.json()) as CatalogSyncResponse;
 
       await this.db.transaction(
         'rw',
-        [this.db.products, this.db.discounts, this.db.customers, this.db.sync_meta],
+        [
+          this.db.products,
+          this.db.discounts,
+          this.db.customers,
+          this.db.sync_meta,
+          this.db.offline_tx_queue,
+        ],
         async () => {
           if (data.products && Array.isArray(data.products)) {
+            const pendingQueue = await this.db.offline_tx_queue
+              .filter(
+                (q) =>
+                  q.status === 'PENDING_SYNC' || q.status === 'PENDING' || q.status === 'SYNCING'
+              )
+              .toArray();
+            const pendingDeductions = new Map<string, number>();
+            for (const q of pendingQueue) {
+              const p = q.payload as CreateTransactionInput;
+              for (const item of p.items) {
+                if (!isCustomCartItem(item)) {
+                  pendingDeductions.set(
+                    item.product_id,
+                    (pendingDeductions.get(item.product_id) ?? 0) + item.qty
+                  );
+                }
+              }
+            }
+
             await this.db.products.clear();
             if (data.products.length > 0) {
-              const sanitizedProducts: LocalProduct[] = data.products.map((p) => ({
-                ...p,
-                image_url: p.image_url ?? null,
-              }));
+              const sanitizedProducts: LocalProduct[] = data.products.map((p) => {
+                const deducted = pendingDeductions.get(p.id) ?? 0;
+                return {
+                  ...p,
+                  stock_qty:
+                    p.inventory_type === 'TRACKED_STOCK'
+                      ? Math.max(0, p.stock_qty - deducted)
+                      : p.stock_qty,
+                  image_url: p.image_url ?? null,
+                };
+              });
               await this.db.products.bulkPut(sanitizedProducts);
             }
           }
@@ -561,16 +689,27 @@ export class PosRepository implements IPosRepository {
     );
     const discountAmount = itemDiscountsTotal + cartResolution.cartDiscount;
     const calculatedTotal = cartResolution.totalAmount;
-    const cashReceived = payload.cash_received !== undefined ? payload.cash_received : calculatedTotal;
-    const changeAmount = payload.payment_method === 'CASH' ? Math.max(0, cashReceived - calculatedTotal) : 0;
+    const isTempo = payload.is_tempo === true || payload.payment_method === 'TEMPO';
+    const dpAmount = isTempo ? Math.round(payload.down_payment_amount ?? 0) : calculatedTotal;
+    const cashReceived =
+      isTempo && dpAmount === 0
+        ? 0
+        : payload.cash_received !== undefined
+          ? payload.cash_received
+          : dpAmount;
+    const changeAmount =
+      payload.payment_method === 'CASH' ? Math.max(0, cashReceived - dpAmount) : 0;
 
     return {
       invoice_number: `OFFLINE-${payload.idempotency_key.slice(-8).toUpperCase()}`,
       created_at: nowMs,
       status: 'COMPLETED',
       order_type: payload.order_type ?? 'DINE_IN',
-      payment_method: payload.payment_method,
+      payment_method: isTempo ? 'TEMPO' : payload.payment_method,
       payment_reference: payload.payment_reference || null,
+      due_date: payload.due_date ?? null,
+      paid_amount: dpAmount,
+      remaining_amount: isTempo ? Math.max(0, calculatedTotal - dpAmount) : 0,
       subtotal_before_discount: grossSubtotal,
       discount_amount: discountAmount,
       discount_id: cartResolution.discount?.id ?? null,
@@ -602,6 +741,7 @@ export class PosRepository implements IPosRepository {
       });
 
       if (!response.ok) {
+        this.handleUnauthorizedResponse(response.status);
         let errorMessage = 'Gagal memproses transaksi';
         try {
           const errJson = await response.json();
@@ -647,149 +787,208 @@ export class PosRepository implements IPosRepository {
     return this.submitTransaction(payload);
   }
 
-  /**
-   * Flush pending offline transactions to server with original idempotency_key
-   */
-  async flushOfflineQueue(): Promise<{ syncedCount: number; failedCount: number; errors: string[] }> {
-    const queueItems = await this.db.offline_tx_queue
-      .filter((item) => item.status === 'PENDING_SYNC' || item.status === 'PENDING')
-      .toArray();
-
-    let syncedCount = 0;
-    let failedCount = 0;
-    const errors: string[] = [];
-
-    for (const item of queueItems) {
-      try {
-        await this.db.offline_tx_queue.update(item.idempotency_key, {
-          status: 'SYNCING',
-        });
-
-        const response = await fetch(`${this.apiBaseUrl}/transactions`, {
-          method: 'POST',
-          headers: this.getAuthHeaders(),
-          body: JSON.stringify(item.payload),
-        });
-
-        if (response.ok) {
-          // Transaction synced (or already processed by idempotency check)
-          await this.db.offline_tx_queue.delete(item.idempotency_key);
-          syncedCount++;
-        } else {
-          let errMsg = `Server returned status ${response.status}`;
-          try {
-            const errData = await response.json();
-            errMsg = errData?.error?.message || errMsg;
-          } catch {
-            // ignore
-          }
-
-          if (response.status >= 400 && response.status < 500) {
-            await this.db.offline_tx_queue.update(item.idempotency_key, {
-              status: 'FAILED_CONFLICT',
-              error_message: errMsg,
-            });
-            failedCount++;
-            errors.push(errMsg);
-          } else {
-            await this.db.offline_tx_queue.update(item.idempotency_key, {
-              status: 'PENDING_SYNC',
-            });
-          }
-        }
-      } catch {
+  private async recoverStaleSyncingOnce(): Promise<void> {
+    if (this.staleSyncRecovered || this.flushPromise) return;
+    this.staleSyncRecovered = true;
+    try {
+      const staleItems = await this.db.offline_tx_queue
+        .filter((item) => item.status === 'SYNCING')
+        .toArray();
+      for (const item of staleItems) {
         await this.db.offline_tx_queue.update(item.idempotency_key, {
           status: 'PENDING_SYNC',
         });
-        break; // Stop loop if connection is still unavailable
       }
+    } catch {
+      // ignore IndexedDB recovery error
+    }
+  }
+
+  /**
+   * Flush pending offline transactions to server sequentially via singleton mutex
+   */
+  async flushOfflineQueue(): Promise<{ syncedCount: number; failedCount: number; errors: string[] }> {
+    if (this.flushPromise) {
+      return this.flushPromise;
     }
 
-    if (syncedCount > 0) {
-      this.syncCatalogIfNeeded().catch(() => {});
-    }
+    const run = async (): Promise<{ syncedCount: number; failedCount: number; errors: string[] }> => {
+      await this.recoverStaleSyncingOnce();
 
-    return { syncedCount, failedCount, errors };
+      const queueItems = await this.db.offline_tx_queue
+        .filter((item) => item.status === 'PENDING_SYNC' || item.status === 'PENDING')
+        .toArray();
+
+      let syncedCount = 0;
+      let failedCount = 0;
+      const errors: string[] = [];
+
+      for (const item of queueItems) {
+        try {
+          await this.db.offline_tx_queue.update(item.idempotency_key, {
+            status: 'SYNCING',
+          });
+
+          const response = await fetch(`${this.apiBaseUrl}/transactions`, {
+            method: 'POST',
+            headers: this.getAuthHeaders(),
+            body: JSON.stringify(item.payload),
+          });
+
+          if (response.ok) {
+            await this.db.offline_tx_queue.delete(item.idempotency_key);
+            syncedCount++;
+          } else {
+            let errMsg = `Server returned status ${response.status}`;
+            try {
+              const errData = await response.json();
+              errMsg = errData?.error?.message || errMsg;
+            } catch {
+              // ignore
+            }
+
+            if (response.status === 401) {
+              await this.db.offline_tx_queue.update(item.idempotency_key, {
+                status: 'PENDING_SYNC',
+              });
+              this.handleUnauthorizedResponse(401);
+              errors.push('Sesi kedaluwarsa — silakan login ulang untuk menyinkronkan antrean offline.');
+              break;
+            } else if (response.status >= 400 && response.status < 500) {
+              await this.db.offline_tx_queue.update(item.idempotency_key, {
+                status: 'FAILED_CONFLICT',
+                error_message: errMsg,
+              });
+              failedCount++;
+              errors.push(errMsg);
+            } else {
+              await this.db.offline_tx_queue.update(item.idempotency_key, {
+                status: 'PENDING_SYNC',
+              });
+            }
+          }
+        } catch {
+          await this.db.offline_tx_queue.update(item.idempotency_key, {
+            status: 'PENDING_SYNC',
+          });
+          break; // Stop loop if connection is still unavailable
+        }
+      }
+
+      if (syncedCount > 0) {
+        this.syncCatalogIfNeeded().catch(() => {});
+      }
+
+      return { syncedCount, failedCount, errors };
+    };
+
+    this.flushPromise = run().finally(() => {
+      this.flushPromise = null;
+    });
+    return this.flushPromise;
   }
 
   async getOfflineQueueCount(): Promise<number> {
+    await this.recoverStaleSyncingOnce();
     return this.db.offline_tx_queue
       .filter((item) => item.status === 'PENDING_SYNC' || item.status === 'PENDING')
       .count();
   }
 
+  async getOfflineQueueSummary(): Promise<{ pendingCount: number; failedCount: number }> {
+    await this.recoverStaleSyncingOnce();
+    const all = await this.db.offline_tx_queue.toArray();
+    let pendingCount = 0;
+    let failedCount = 0;
+    for (const item of all) {
+      if (item.status === 'PENDING_SYNC' || item.status === 'PENDING') {
+        pendingCount += 1;
+      } else if (item.status === 'FAILED_CONFLICT') {
+        failedCount += 1;
+      }
+    }
+    return { pendingCount, failedCount };
+  }
+
+  async getFailedOfflineTransactions(): Promise<OfflineTxQueueItem[]> {
+    return this.db.offline_tx_queue
+      .filter((item) => item.status === 'FAILED_CONFLICT')
+      .toArray();
+  }
+
+  async retryFailedOfflineTransaction(
+    idempotencyKey: string
+  ): Promise<{ syncedCount: number; failedCount: number; errors: string[] }> {
+    await this.db.offline_tx_queue.update(idempotencyKey, {
+      status: 'PENDING_SYNC',
+      error_message: undefined,
+    });
+    return this.flushOfflineQueue();
+  }
+
+  async discardFailedOfflineTransaction(idempotencyKey: string): Promise<void> {
+    await this.db.offline_tx_queue.delete(idempotencyKey);
+    // Sync catalog from server to reconcile server-side stock truth cleanly
+    this.syncCatalogIfNeeded().catch(() => {});
+  }
+
   /**
-   * Void flow methods (Stubs for Stage 4)
+   * Void flow methods
    */
   async requestVoid(payload: CreateVoidRequestInput): Promise<VoidRequestResult> {
-    const response = await fetch(`${this.apiBaseUrl}/void/request`, {
-      method: 'POST',
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify(payload),
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Gagal mengajukan permohonan void';
-      try {
-        const errJson = await response.json();
-        errorMessage = errJson?.error?.message || errorMessage;
-      } catch {
-        // fallback
-      }
-      throw new Error(errorMessage);
-    }
-
-    return (await response.json()) as VoidRequestResult;
+    return this.requestJson<VoidRequestResult>(
+      '/void/request',
+      {
+        method: 'POST',
+        body: JSON.stringify(payload),
+      },
+      'Gagal mengajukan permohonan void'
+    );
   }
 
   async verifyVoidOtp(voidRequestId: string, otpCode: string): Promise<{ status: 'VOIDED' }> {
-    const response = await fetch(`${this.apiBaseUrl}/void/verify-otp`, {
-      method: 'POST',
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify({ void_request_id: voidRequestId, otp_code: otpCode }),
-    });
-
-    if (!response.ok) {
-      let errorMessage = 'Kode OTP tidak valid atau kedaluwarsa';
-      try {
-        const errJson = await response.json();
-        errorMessage = errJson?.error?.message || errorMessage;
-      } catch {
-        // fallback
-      }
-      throw new Error(errorMessage);
-    }
-
-    return (await response.json()) as { status: 'VOIDED' };
+    return this.requestJson<{ status: 'VOIDED' }>(
+      '/void/verify-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify({ void_request_id: voidRequestId, otp_code: otpCode }),
+      },
+      'Kode OTP tidak valid atau kedaluwarsa'
+    );
   }
 
-  async pollVoidStatus(voidRequestId: string): Promise<{ status: VoidRequestStatus; invoiceNumber?: string }> {
-    const response = await fetch(`${this.apiBaseUrl}/void/status/${encodeURIComponent(voidRequestId)}`, {
-      headers: this.getAuthHeaders(),
-    });
-
-    if (!response.ok) {
-      throw new Error('Gagal memeriksa status void');
-    }
-
-    return (await response.json()) as { status: VoidRequestStatus; invoiceNumber?: string };
+  async pollVoidStatus(
+    voidRequestId: string,
+    signal?: AbortSignal
+  ): Promise<{ status: VoidRequestStatus; invoiceNumber?: string }> {
+    return this.requestJson<{ status: VoidRequestStatus; invoiceNumber?: string }>(
+      `/void/status/${encodeURIComponent(voidRequestId)}`,
+      signal ? { signal } : undefined,
+      'Gagal memeriksa status void'
+    );
   }
 
   /**
    * Mengambil riwayat transaksi kasir
    */
-  async getTransactions(limit = 50): Promise<TransactionListItem[]> {
+  async getTransactions(limit = 50, signal?: AbortSignal): Promise<TransactionListItem[]> {
     let serverTransactions: TransactionListItem[] = [];
     try {
       const response = await fetch(`${this.apiBaseUrl}/transactions?limit=${limit}`, {
         headers: this.getAuthHeaders(),
+        signal,
       });
 
       if (response.ok) {
         const data = (await response.json()) as { transactions: TransactionListItem[] };
         serverTransactions = data.transactions || [];
+      } else {
+        this.handleUnauthorizedResponse(response.status);
       }
-    } catch {
+    } catch (err) {
+      if (isAbortError(err)) {
+        throw err;
+      }
       // offline or unreachable
     }
 
@@ -800,35 +999,37 @@ export class PosRepository implements IPosRepository {
         .toArray();
 
       if (offlineQueue.length > 0) {
-        const offlineList: TransactionListItem[] = offlineQueue.map((item) => {
-          const payload = item.payload as CreateTransactionInput;
-          let calculatedTotal = 0;
-          for (const it of payload.items || []) {
-            calculatedTotal += it.qty * 10000;
-          }
-          return {
-            id: item.idempotency_key,
-            invoice_number: `OFFLINE-${item.idempotency_key.slice(-8).toUpperCase()}`,
-            created_at: item.created_at,
-            status: 'COMPLETED',
-            order_type: payload.order_type ?? 'DINE_IN',
-            payment_method: payload.payment_method,
-            total_amount: calculatedTotal,
-            cash_received: payload.cash_received || calculatedTotal,
-            change_amount: 0,
-            voided_at: null,
-            void_reason: null,
-            void_approved_by: null,
-            order_status: 'PROCESSING',
-            order_completed_at: null,
-            cashier_name: this.currentUser?.name || 'Kasir (Offline)',
-            customer_name_snapshot: payload.customer?.name || null,
-            customer_phone_snapshot: payload.customer?.phone || null,
-            customer_membership_snapshot: payload.customer?.membership_type ?? 'KONCO',
-            items_count: payload.items?.length || 0,
-            items_summary: `${payload.items?.length || 0} item (Menunggu Sinkronisasi)`,
-          };
-        });
+        const offlineList: TransactionListItem[] = await Promise.all(
+          offlineQueue.map(async (item) => {
+            const payload = item.payload as CreateTransactionInput;
+            const receipt = await this.createOfflineReceipt(payload);
+            return {
+              id: item.idempotency_key,
+              invoice_number: receipt.invoice_number,
+              created_at: item.created_at,
+              status: 'COMPLETED',
+              order_type: receipt.order_type ?? 'DINE_IN',
+              payment_method: receipt.payment_method,
+              due_date: receipt.due_date ?? null,
+              paid_amount: receipt.paid_amount ?? 0,
+              remaining_amount: receipt.remaining_amount ?? 0,
+              total_amount: receipt.total_amount,
+              cash_received: receipt.cash_received ?? 0,
+              change_amount: receipt.change_amount ?? 0,
+              voided_at: null,
+              void_reason: null,
+              void_approved_by: null,
+              order_status: 'PROCESSING',
+              order_completed_at: null,
+              cashier_name: this.currentUser?.name || 'Kasir (Offline)',
+              customer_name_snapshot: payload.customer?.name || null,
+              customer_phone_snapshot: payload.customer?.phone || null,
+              customer_membership_snapshot: payload.customer?.membership_type ?? 'KONCO',
+              items_count: receipt.items.length,
+              items_summary: `${receipt.items.length} item (Menunggu Sinkronisasi)`,
+            };
+          })
+        );
 
         const serverInvoices = new Set(serverTransactions.map((t) => t.invoice_number));
         const filteredOffline = offlineList.filter((t) => !serverInvoices.has(t.invoice_number));
@@ -852,30 +1053,20 @@ export class PosRepository implements IPosRepository {
     order_completed_at: number;
     duration_minutes: number;
   }> {
-    const response = await fetch(`${this.apiBaseUrl}/transactions/${transactionId}/complete-order`, {
-      method: 'PATCH',
-      headers: this.getAuthHeaders(),
-    });
-
-    if (!response.ok) {
-      let message = 'Gagal menyelesaikan pesanan';
-      try {
-        const errJson = await response.json();
-        message = errJson?.error?.message || message;
-      } catch {
-        // fallback
-      }
-      throw new Error(message);
-    }
-
-    return response.json();
+    return this.requestJson(
+      `/transactions/${transactionId}/complete-order`,
+      { method: 'PATCH' },
+      'Gagal menyelesaikan pesanan'
+    );
   }
 
   /**
    * Mengambil data struk publik (tanpa login dan tanpa HPP)
    */
-  async getPublicReceipt(invoice: string): Promise<PublicReceiptData> {
-    const response = await fetch(`${this.apiBaseUrl}/receipts/${encodeURIComponent(invoice)}`);
+  async getPublicReceipt(invoice: string, signal?: AbortSignal): Promise<PublicReceiptData> {
+    const response = await fetch(`${this.apiBaseUrl}/receipts/${encodeURIComponent(invoice)}`, {
+      signal,
+    });
 
     if (!response.ok) {
       let message = 'Struk tidak ditemukan';
@@ -894,8 +1085,11 @@ export class PosRepository implements IPosRepository {
   /**
    * Mengambil ringkasan void approval untuk Owner (Anti-Prefetch preview)
    */
-  async getVoidApproveInfo(token: string): Promise<VoidApproveInfoResponse> {
-    const response = await fetch(`${this.apiBaseUrl}/void/approve-info?token=${encodeURIComponent(token)}`);
+  async getVoidApproveInfo(token: string, signal?: AbortSignal): Promise<VoidApproveInfoResponse> {
+    const response = await fetch(
+      `${this.apiBaseUrl}/void/approve-info?token=${encodeURIComponent(token)}`,
+      { signal }
+    );
 
     if (!response.ok) {
       let message = 'Tautan persetujuan void tidak valid atau kedaluwarsa';
@@ -939,23 +1133,14 @@ export class PosRepository implements IPosRepository {
     id: string,
     input: ShiftAvailabilityUpdateInput
   ): Promise<LocalProduct> {
-    const res = await fetch(
-      `${this.apiBaseUrl}/catalog/products/${encodeURIComponent(id)}/availability`,
+    const data = await this.requestJson<{ product: LocalProduct }>(
+      `/catalog/products/${encodeURIComponent(id)}/availability`,
       {
         method: 'PATCH',
-        headers: this.getAuthHeaders(),
         body: JSON.stringify(input),
-      }
+      },
+      'Gagal memperbarui ketersediaan menu'
     );
-
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(
-        err?.error?.message || `Gagal memperbarui ketersediaan menu (HTTP ${res.status})`
-      );
-    }
-
-    const data = (await res.json()) as { product: LocalProduct };
     await this.db.products.put(data.product);
     this.syncCatalogIfNeeded().catch(() => {});
     return data.product;
@@ -963,43 +1148,37 @@ export class PosRepository implements IPosRepository {
 
   // --- Owner Back-Office APIs ---
 
-  async getAdminProducts(): Promise<ProductEntity[]> {
-    const res = await fetch(`${this.apiBaseUrl}/admin/products`, {
-      headers: this.getAuthHeaders(),
-    });
-    if (!res.ok) {
-      throw new Error(`Gagal memuat katalog produk admin (HTTP ${res.status})`);
-    }
-    const data = (await res.json()) as { products: ProductEntity[] };
+  async getAdminProducts(signal?: AbortSignal): Promise<ProductEntity[]> {
+    const data = await this.requestJson<{ products: ProductEntity[] }>(
+      '/admin/products',
+      signal ? { signal } : undefined,
+      'Gagal memuat katalog produk admin'
+    );
     return data.products || [];
   }
 
   async createProduct(input: AdminCreateProductInput): Promise<ProductEntity> {
-    const res = await fetch(`${this.apiBaseUrl}/admin/products`, {
-      method: 'POST',
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gagal menambah produk (HTTP ${res.status})`);
-    }
-    const data = (await res.json()) as { product: ProductEntity };
+    const data = await this.requestJson<{ product: ProductEntity }>(
+      '/admin/products',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      'Gagal menambah produk'
+    );
     this.syncCatalogIfNeeded().catch(() => {});
     return data.product;
   }
 
   async updateProduct(id: string, input: AdminUpdateProductInput): Promise<ProductEntity> {
-    const res = await fetch(`${this.apiBaseUrl}/admin/products/${encodeURIComponent(id)}`, {
-      method: 'PATCH',
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gagal memperbarui produk (HTTP ${res.status})`);
-    }
-    const data = (await res.json()) as { product: ProductEntity };
+    const data = await this.requestJson<{ product: ProductEntity }>(
+      `/admin/products/${encodeURIComponent(id)}`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+      'Gagal memperbarui produk'
+    );
     this.syncCatalogIfNeeded().catch(() => {});
     return data.product;
   }
@@ -1012,23 +1191,21 @@ export class PosRepository implements IPosRepository {
     stock_after: number;
     notes?: string | null;
   }> {
-    const res = await fetch(`${this.apiBaseUrl}/admin/inventory/adjust`, {
-      method: 'POST',
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gagal menyesuaikan stok (HTTP ${res.status})`);
-    }
-    const data = (await res.json()) as {
+    const data = await this.requestJson<{
       success: boolean;
       product_id: string;
       change_type: string;
       qty_delta: number;
       stock_after: number;
       notes?: string | null;
-    };
+    }>(
+      '/admin/inventory/adjust',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      'Gagal menyesuaikan stok'
+    );
     this.syncCatalogIfNeeded().catch(() => {});
     return data;
   }
@@ -1045,58 +1222,68 @@ export class PosRepository implements IPosRepository {
       body: formData,
     });
     if (!res.ok) {
+      this.handleUnauthorizedResponse(res.status);
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.error?.message || `Gagal mengunggah gambar (HTTP ${res.status})`);
     }
     return (await res.json()) as { url: string; key: string };
   }
 
-  async getAdminReportSummary(from?: number, to?: number): Promise<AdminReportSummary> {
+  async getAdminReportSummary(
+    from?: number,
+    to?: number,
+    signal?: AbortSignal
+  ): Promise<AdminReportSummary> {
     const params = new URLSearchParams();
     if (from !== undefined) params.set('from', String(from));
     if (to !== undefined) params.set('to', String(to));
 
-    const res = await fetch(`${this.apiBaseUrl}/admin/reports/summary?${params.toString()}`, {
-      headers: this.getAuthHeaders(),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gagal memuat ringkasan audit laba (HTTP ${res.status})`);
-    }
-    return (await res.json()) as AdminReportSummary;
+    return this.requestJson<AdminReportSummary>(
+      `/admin/reports/summary?${params.toString()}`,
+      signal ? { signal } : undefined,
+      'Gagal memuat ringkasan audit laba'
+    );
   }
 
   async createExpense(input: CreateExpenseInput): Promise<ExpenseEntity> {
-    const res = await fetch(`${this.apiBaseUrl}/expenses`, {
-      method: 'POST',
-      headers: this.getAuthHeaders(),
-      body: JSON.stringify(input),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gagal mencatat belanja mendadak (HTTP ${res.status})`);
-    }
-    const data = (await res.json()) as { expense: ExpenseEntity };
+    const data = await this.requestJson<{ expense: ExpenseEntity }>(
+      '/expenses',
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      'Gagal mencatat belanja mendadak'
+    );
     return data.expense;
   }
 
-  async getExpenses(from?: number, to?: number): Promise<ExpensesListResponse> {
+  async getExpenses(
+    from?: number,
+    to?: number,
+    signal?: AbortSignal
+  ): Promise<ExpensesListResponse> {
     const params = new URLSearchParams();
     if (from !== undefined) params.set('from', String(from));
     if (to !== undefined) params.set('to', String(to));
     const qs = params.toString();
 
-    const res = await fetch(`${this.apiBaseUrl}/expenses${qs ? `?${qs}` : ''}`, {
-      headers: this.getAuthHeaders(),
-    });
-    if (!res.ok) {
-      const err = await res.json().catch(() => ({}));
-      throw new Error(err?.error?.message || `Gagal memuat pengeluaran mendadak (HTTP ${res.status})`);
-    }
-    return (await res.json()) as ExpensesListResponse;
+    return this.requestJson<ExpensesListResponse>(
+      `/expenses${qs ? `?${qs}` : ''}`,
+      signal ? { signal } : undefined,
+      'Gagal memuat pengeluaran mendadak'
+    );
   }
 
-  private async requestAdminJson<T>(
+  async voidExpense(expenseId: string): Promise<ExpenseEntity> {
+    const data = await this.requestJson<{ expense: ExpenseEntity }>(
+      `/expenses/${encodeURIComponent(expenseId)}/void`,
+      { method: 'POST' },
+      'Gagal membatalkan pengeluaran'
+    );
+    return data.expense;
+  }
+
+  private async requestJson<T>(
     path: string,
     init: RequestInit | undefined,
     fallbackError: string
@@ -1109,10 +1296,19 @@ export class PosRepository implements IPosRepository {
       },
     });
     if (!res.ok) {
+      this.handleUnauthorizedResponse(res.status);
       const err = await res.json().catch(() => ({}));
       throw new Error(err?.error?.message || `${fallbackError} (HTTP ${res.status})`);
     }
     return (await res.json()) as T;
+  }
+
+  private async requestAdminJson<T>(
+    path: string,
+    init: RequestInit | undefined,
+    fallbackError: string
+  ): Promise<T> {
+    return this.requestJson<T>(path, init, fallbackError);
   }
 
   async bulkImportProducts(items: AdminBulkImportProductItem[]): Promise<BulkImportProductsResult> {
@@ -1126,10 +1322,10 @@ export class PosRepository implements IPosRepository {
     );
   }
 
-  async getAdminDiscounts(): Promise<DiscountEntity[]> {
+  async getAdminDiscounts(signal?: AbortSignal): Promise<DiscountEntity[]> {
     const data = await this.requestAdminJson<{ discounts: DiscountEntity[] }>(
       '/admin/discounts',
-      undefined,
+      signal ? { signal } : undefined,
       'Gagal memuat daftar diskon'
     );
     return data.discounts || [];
@@ -1167,10 +1363,10 @@ export class PosRepository implements IPosRepository {
     );
   }
 
-  async getAdminUsers(): Promise<PublicUser[]> {
+  async getAdminUsers(signal?: AbortSignal): Promise<PublicUser[]> {
     const data = await this.requestAdminJson<{ users: PublicUser[] }>(
       '/admin/users',
-      undefined,
+      signal ? { signal } : undefined,
       'Gagal memuat daftar akun kasir'
     );
     return data.users || [];
@@ -1208,11 +1404,50 @@ export class PosRepository implements IPosRepository {
     );
   }
 
-  async getAttendanceLogs(params?: {
-    from?: number;
-    to?: number;
-    user_id?: string;
-  }): Promise<AttendanceLogEntity[]> {
+  async getOwnerProfile(signal?: AbortSignal): Promise<PublicUser> {
+    const data = await this.requestAdminJson<{ profile: PublicUser }>(
+      '/admin/owner/profile',
+      signal ? { signal } : undefined,
+      'Gagal memuat profil owner'
+    );
+    return data.profile;
+  }
+
+  async updateOwnerProfile(input: AdminUpdateOwnerProfileInput): Promise<PublicUser> {
+    const data = await this.requestAdminJson<{ profile: PublicUser; token?: string }>(
+      '/admin/owner/profile',
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+      'Gagal memperbarui profil owner'
+    );
+    if (data.token) {
+      this.setAuthToken(data.token);
+      if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function') {
+        window.dispatchEvent(
+          new CustomEvent('koncoku:token-refreshed', { detail: { token: data.token } })
+        );
+      }
+    }
+    if (this.currentUser && this.currentUser.id === data.profile.id) {
+      this.setCurrentUser({
+        ...this.currentUser,
+        username: data.profile.username,
+        name: data.profile.name,
+      });
+    }
+    return data.profile;
+  }
+
+  async getAttendanceLogs(
+    params?: {
+      from?: number;
+      to?: number;
+      user_id?: string;
+    },
+    signal?: AbortSignal
+  ): Promise<AttendanceLogEntity[]> {
     const qs = new URLSearchParams();
     if (params?.from !== undefined) qs.set('from', String(params.from));
     if (params?.to !== undefined) qs.set('to', String(params.to));
@@ -1221,37 +1456,51 @@ export class PosRepository implements IPosRepository {
 
     const data = await this.requestAdminJson<{ logs: AttendanceLogEntity[] }>(
       `/admin/attendance${query ? `?${query}` : ''}`,
-      undefined,
+      signal ? { signal } : undefined,
       'Gagal memuat laporan absensi kasir'
     );
     return data.logs || [];
   }
 
-  async getAdminCustomers(): Promise<AdminCustomersByMembershipResponse> {
+  async getAdminCustomers(signal?: AbortSignal): Promise<AdminCustomersByMembershipResponse> {
     return this.requestAdminJson<AdminCustomersByMembershipResponse>(
       '/admin/customers',
-      undefined,
+      signal ? { signal } : undefined,
       'Gagal memuat database pelanggan'
     );
   }
 
   async getAdminAnalytics(
-    filters?: Partial<AnalyticsFilterQuery>
+    filters?: Partial<AnalyticsFilterQuery> & {
+      from?: number;
+      to?: number;
+      payment_method?: PaymentMethod | 'ALL';
+    },
+    signal?: AbortSignal
   ): Promise<AdminAnalyticsResponse> {
     const qs = new URLSearchParams();
     if (filters?.period) qs.set('period', filters.period);
     if (filters?.category) qs.set('category', filters.category);
     if (filters?.product_id) qs.set('product_id', filters.product_id);
+    if (filters?.from !== undefined) qs.set('from', String(filters.from));
+    if (filters?.to !== undefined) qs.set('to', String(filters.to));
+    if (filters?.payment_method && filters.payment_method !== 'ALL') {
+      qs.set('payment_method', filters.payment_method);
+    }
     const query = qs.toString();
 
     return this.requestAdminJson<AdminAnalyticsResponse>(
       `/admin/reports/analytics${query ? `?${query}` : ''}`,
-      undefined,
+      signal ? { signal } : undefined,
       'Gagal memuat grafik analitik'
     );
   }
 
-  async getRawReportExport(from?: number, to?: number): Promise<RawExportResponse> {
+  async getRawReportExport(
+    from?: number,
+    to?: number,
+    signal?: AbortSignal
+  ): Promise<RawExportResponse> {
     const qs = new URLSearchParams();
     if (from !== undefined) qs.set('from', String(from));
     if (to !== undefined) qs.set('to', String(to));
@@ -1259,11 +1508,72 @@ export class PosRepository implements IPosRepository {
 
     return this.requestAdminJson<RawExportResponse>(
       `/admin/reports/raw-export${query ? `?${query}` : ''}`,
-      undefined,
+      signal ? { signal } : undefined,
       'Gagal memuat laporan penjualan raw'
+    );
+  }
+
+  async getReceivables(
+    filter: ReceivableFilter = 'ALL',
+    search?: string,
+    signal?: AbortSignal
+  ): Promise<ReceivablesListResponse> {
+    const qs = new URLSearchParams();
+    qs.set('filter', filter);
+    if (search?.trim()) qs.set('search', search.trim());
+    return this.requestJson<ReceivablesListResponse>(
+      `/receivables?${qs.toString()}`,
+      signal ? { signal } : undefined,
+      'Gagal memuat daftar piutang'
+    );
+  }
+
+  async getReceivableDetail(
+    transactionId: string,
+    signal?: AbortSignal
+  ): Promise<ReceivableDetailResponse> {
+    return this.requestJson<ReceivableDetailResponse>(
+      `/receivables/${encodeURIComponent(transactionId)}`,
+      signal ? { signal } : undefined,
+      'Gagal memuat detail piutang'
+    );
+  }
+
+  async recordReceivablePayment(
+    transactionId: string,
+    input: RecordReceivablePaymentInput
+  ): Promise<RecordReceivablePaymentResponse> {
+    return this.requestJson<RecordReceivablePaymentResponse>(
+      `/receivables/${encodeURIComponent(transactionId)}/payments`,
+      {
+        method: 'POST',
+        body: JSON.stringify(input),
+      },
+      'Gagal mencatat pembayaran piutang'
+    );
+  }
+
+  async updateReceivableDueDate(
+    transactionId: string,
+    input: UpdateDueDateInput
+  ): Promise<UpdateDueDateResponse> {
+    return this.requestJson<UpdateDueDateResponse>(
+      `/receivables/${encodeURIComponent(transactionId)}/due-date`,
+      {
+        method: 'PATCH',
+        body: JSON.stringify(input),
+      },
+      'Gagal memperbarui tanggal jatuh tempo'
     );
   }
 }
 
 // Singleton repository instance for app-wide use
 export const posRepository = new PosRepository();
+
+const hotContext = (import.meta as unknown as { hot?: { dispose: (cb: () => void) => void } }).hot;
+if (hotContext) {
+  hotContext.dispose(() => {
+    posRepository.destroy();
+  });
+}

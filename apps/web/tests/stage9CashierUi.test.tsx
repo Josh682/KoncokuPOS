@@ -11,6 +11,7 @@ import { ActiveCartPanel } from '../src/components/pos/ActiveCartPanel';
 import { PosPage } from '../src/pages/PosPage';
 import { SuccessReceiptModal } from '../src/components/pos/SuccessReceiptModal';
 import { PublicReceiptPage } from '../src/pages/PublicReceiptPage';
+import { OfflineConflictModal } from '../src/components/pos/OfflineConflictModal';
 
 describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Order Type, Membership, QRIS 4-Digit)', () => {
   const latte: LocalProduct = {
@@ -102,6 +103,10 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
     expect(html).not.toContain('aria-required');
     expect(html).toContain('Tambah Menu Custom');
     expect(html).toContain('1 keranjang aktif');
+    expect(html).toContain('bg-[#0d4715]');
+    expect(html).not.toContain('Item dadakan di luar daftar menu utama kasir');
+    expect(html).not.toContain('Maksimal 100 karakter');
+    expect(html).not.toContain('Bilangan bulat');
   });
 
   it('renders ExpenseModal with native <dialog>, closed null behavior, aria-pressed selectors, and Belanja Hari Ini list', () => {
@@ -115,6 +120,13 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
     expect(html).not.toContain('aria-modal');
     expect(html).not.toContain('aria-required');
     expect(html).toContain('Belanja / Pengeluaran Mendadak');
+    expect(html).not.toContain('Catat pengeluaran shift');
+    expect(html).not.toContain('Minimal 3 karakter, tercatat permanen');
+    expect(html).not.toContain('Masukkan nominal bulat tanpa titik/koma');
+    expect(html).toContain('Operasional Toko');
+    expect(html).toContain('Bahan Baku &amp; Stok');
+    expect(html).toContain('Keperluan Lainnya');
+    expect(html).not.toContain('max-h-64');
     expect(html).toContain('aria-pressed="true"');
     expect(html).toContain('Belanja Hari Ini');
     expect(html).toContain('Simpan Pengeluaran');
@@ -129,8 +141,20 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
     const html = renderToStaticMarkup(<ActiveCartPanel ssrSnapshot={useCartStore.getState()} />);
     expect(html).toContain('data-testid="order-type-DINE_IN"');
     expect(html).toContain('data-testid="order-type-TAKEAWAY"');
+    expect(html).not.toContain('🍽️');
+    expect(html).not.toContain('🛍️');
     expect(html).toContain('data-testid="membership-KONCO"');
     expect(html).toContain('data-testid="membership-KOMPENI"');
+    expect(html).not.toContain('#KCK-Draft');
+    expect(html).not.toContain('Data Pelanggan');
+    expect(html).not.toContain('*Wajib Nama');
+    // OrderType toggle sits right above Membership (after cart items)
+    expect(html.indexOf('Kopi Susu Request')).toBeLessThan(
+      html.indexOf('data-testid="order-type-DINE_IN"')
+    );
+    expect(html.indexOf('data-testid="order-type-TAKEAWAY"')).toBeLessThan(
+      html.indexOf('data-testid="membership-KONCO"')
+    );
     expect(html).toContain('CUSTOM');
     expect(html).toContain('Kopi Susu Request');
     expect(html).toContain('data-testid="cart-discount-summary"');
@@ -139,20 +163,72 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
     // 20.000 + 18.000 - 2.000 = 36.000
     expect(html).toContain('Rp 36.000');
 
-    // Mandatory 4-digit numeric QRIS input without aria-required
+    // Mandatory 4-digit numeric QRIS input without aria-required and without QRIS CODE box
     expect(html).toContain('data-testid="qris-ref-input"');
     expect(html).toContain('inputMode="numeric"');
     expect(html).toContain('maxLength="4"');
     expect(html).toContain('required=""');
     expect(html).not.toContain('aria-required');
+    expect(html).not.toContain('QRIS CODE');
+
+    // Active Dine In/Takeaway and active payment method use #0d4715 instead of black (bg-stone-900)
+    const dineInBtnMatch = html.match(/<button[^>]*data-testid="order-type-DINE_IN"[^>]*>/);
+    expect(dineInBtnMatch?.[0]).toContain('bg-[#0d4715]');
+    expect(dineInBtnMatch?.[0]).not.toContain('bg-stone-900');
+    const qrisBtnMatch = html.match(/<button[^>]*data-testid="payment-method-QRIS"[^>]*>/);
+    expect(qrisBtnMatch?.[0]).toContain('bg-[#0d4715]');
+    expect(qrisBtnMatch?.[0]).not.toContain('bg-stone-900');
+
+    // Membership KONCO uses #ed7a32 and KOMPENI uses explicit #5C3D28 coffee brown background
+    const koncoBtnMatch = html.match(/<button[^>]*data-testid="membership-KONCO"[^>]*>/);
+    expect(koncoBtnMatch?.[0]).toContain('bg-[#ed7a32]');
+    useCartStore.getState().setCustomerMembership('KOMPENI');
+    const kompeniHtml = renderToStaticMarkup(<ActiveCartPanel ssrSnapshot={useCartStore.getState()} />);
+    const kompeniBtnMatch = kompeniHtml.match(/<button[^>]*data-testid="membership-KOMPENI"[^>]*>/);
+    expect(kompeniBtnMatch?.[0]).toContain('bg-[#5C3D28]');
+    expect(kompeniBtnMatch?.[0]).toContain('text-white');
+    const koncoInactiveMatch = kompeniHtml.match(/<button[^>]*data-testid="membership-KONCO"[^>]*>/);
+    expect(koncoInactiveMatch?.[0]).not.toContain('bg-[#ed7a32]');
+
+    // CASH input renders type="number" with no-spinner CSS class and Uang Pas beside it (without 50k/100k presets)
+    useCartStore.getState().setPaymentMethod('CASH');
+    const cashHtml = renderToStaticMarkup(<ActiveCartPanel ssrSnapshot={useCartStore.getState()} />);
+    const cashBtnMatch = cashHtml.match(/<button[^>]*data-testid="payment-method-CASH"[^>]*>/);
+    expect(cashBtnMatch?.[0]).toContain('bg-[#0d4715]');
+    const cashInputMatch = cashHtml.match(/<input[^>]*data-testid="cash-received-input"[^>]*>/);
+    expect(cashInputMatch).not.toBeNull();
+    expect(cashInputMatch?.[0]).toContain('type="number"');
+    expect(cashInputMatch?.[0]).toContain('no-spinner');
+    expect(cashHtml).toContain('data-testid="cash-preset-exact"');
+    expect(cashHtml).toContain('Uang Pas');
+    expect(cashHtml).not.toContain('data-testid="cash-preset-50k"');
+    expect(cashHtml).not.toContain('data-testid="cash-preset-100k"');
   });
 
-  it('renders Menu Custom & Belanja Mendadak buttons in PosPage header', () => {
+  it('renders Toko Kopi Koncoku logo, Cari menu search, no Sync button, no header tab icons, #0d4715 active filter, no Role prefix, and Menu Custom inside Keranjang', () => {
     const html = renderToStaticMarkup(<PosPage />);
+    expect(html).toContain('Toko Kopi Koncoku');
+    expect(html).not.toContain('KONCOKU POS');
+    expect(html).toContain('placeholder="Cari menu"');
+    expect(html).not.toContain('data-testid="sync-catalog-button"');
+    expect(html).not.toContain('🧾');
+    expect(html).not.toContain('📦');
+    expect(html).not.toContain('🕒');
+    const activeCatBtnMatch = html.match(/<button[^>]*data-testid="category-tab-ALL"[^>]*>/);
+    expect(activeCatBtnMatch?.[0]).toContain('bg-[#0d4715]');
+    expect(activeCatBtnMatch?.[0]).not.toContain('bg-stone-900');
+    expect(html).not.toContain('Role:');
     expect(html).toContain('data-testid="open-custom-menu-button"');
     expect(html).toContain('Menu Custom');
+    expect(html.indexOf('KERANJANG')).toBeLessThan(
+      html.indexOf('data-testid="open-custom-menu-button"')
+    );
     expect(html).toContain('data-testid="open-expense-modal-button"');
     expect(html).toContain('Belanja Mendadak');
+    expect(html).toContain('data-testid="open-shift-stock-button"');
+    expect(html).toContain('Stok Shift');
+    expect(html).toContain('data-testid="open-history-button"');
+    expect(html).toContain('Riwayat &amp; Antrean');
   });
 
   it('renders order_type, membership, CUSTOM item, and discount breakdown on SuccessReceiptModal & PublicReceiptPage', () => {
@@ -220,5 +296,47 @@ describe('Stage 9 — Cashier UI Components (Discounts, Custom Menu, Expense, Or
     expect(publicHtml).toContain('KOMPENI');
     expect(publicHtml).toContain('CUSTOM');
     expect(publicHtml).toContain('-Rp 7.000');
+
+    // Legacy / PRODUCT-only discount where header discount_amount === 0 still shows savings from items
+    const productOnlyReceipt: PublicReceiptData = {
+      ...v2Receipt,
+      subtotal_before_discount: 20000,
+      discount_amount: 0,
+      total_amount: 20000,
+      items: [v2Receipt.items[0]!],
+    };
+    const prodOnlyHtml = renderToStaticMarkup(
+      <SuccessReceiptModal receipt={productOnlyReceipt} onClose={() => {}} />
+    );
+    expect(prodOnlyHtml).toContain('Subtotal Awal');
+    expect(prodOnlyHtml).toContain('Rp 25.000');
+    expect(prodOnlyHtml).toContain('-Rp 5.000');
+
+    const conflictHtml = renderToStaticMarkup(
+      <OfflineConflictModal
+        isOpen={true}
+        onClose={() => {}}
+        onResolved={() => {}}
+        initialItems={[
+          {
+            idempotency_key: '01931000-0000-7000-8000-000000000abc',
+            created_at: Date.now(),
+            status: 'FAILED_CONFLICT',
+            error_message: 'Stok produk tidak cukup',
+            payload: {
+              idempotency_key: '01931000-0000-7000-8000-000000000abc',
+              payment_method: 'CASH',
+              cash_received: 25000,
+              customer: { name: 'Tamu Gagal' },
+              items: [{ is_custom_item: true, custom_name: 'Kopi', custom_price: 25000, qty: 1 }],
+            },
+          },
+        ]}
+      />
+    );
+    expect(conflictHtml).toContain('Antrean Gagal Sinkronisasi');
+    expect(conflictHtml).toContain('Stok produk tidak cukup');
+    expect(conflictHtml).toContain('Coba Sinkron Ulang');
+    expect(conflictHtml).toContain('Hapus Antrean');
   });
 });

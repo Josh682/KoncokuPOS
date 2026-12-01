@@ -43,6 +43,14 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
   const progressId = useId();
 
   const photoInputRef = useRef<HTMLInputElement>(null);
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const [selectedFileName, setSelectedFileName] = useState('');
   const [parseResult, setParseResult] = useState<ParseMenuImportResult | null>(null);
@@ -144,6 +152,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
     setSelectedFileName(file.name);
     try {
       const parsed = await parseMenuExcelFile(file);
+      if (!isMountedRef.current) return;
       if (parsed.rows.length === 0) {
         setParseError('File Excel tidak memiliki baris data (hanya header atau kosong).');
         setParseResult(null);
@@ -151,6 +160,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
       }
       setParseResult(parsed);
     } catch (err) {
+      if (!isMountedRef.current) return;
       setParseError(err instanceof Error ? err.message : 'Gagal membaca file Excel');
       setParseResult(null);
     }
@@ -175,7 +185,12 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
   };
 
   const commitCatalogImport = async (urlByKey: Map<string, string>) => {
-    if (!parseResult || parseResult.invalidCount > 0 || parseResult.validItems.length === 0) {
+    if (
+      !isMountedRef.current ||
+      !parseResult ||
+      parseResult.invalidCount > 0 ||
+      parseResult.validItems.length === 0
+    ) {
       return;
     }
     setIsImportingCatalog(true);
@@ -193,17 +208,26 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
         });
 
       const res = await repository.bulkImportProducts(payloadItems);
+      if (!isMountedRef.current) return;
       setSubmitResult(res);
       await onImported();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setSubmitError(err instanceof Error ? err.message : 'Gagal mengimpor menu Excel');
     } finally {
-      setIsImportingCatalog(false);
+      if (isMountedRef.current) {
+        setIsImportingCatalog(false);
+      }
     }
   };
 
   const handleImportSubmit = async (skipFailedPhotos = false) => {
-    if (!parseResult || parseResult.invalidCount > 0 || parseResult.validItems.length === 0) {
+    if (
+      isSubmitting ||
+      !parseResult ||
+      parseResult.invalidCount > 0 ||
+      parseResult.validItems.length === 0
+    ) {
       return;
     }
     setSubmitResult(null);
@@ -263,6 +287,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
         compressImageToWebp(file, { maxDimension: 400, maxBytes: MAX_IMAGE_BYTES }),
       uploadFn: (blob) => uploadImageFn(blob),
       onItemUpdate: (itemKey, patch) => {
+        if (!isMountedRef.current) return;
         setPhotoTasksByKey((prev) => {
           const current = prev[itemKey];
           if (!current) return prev;
@@ -273,6 +298,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
         });
       },
     });
+    if (!isMountedRef.current) return;
     setIsProcessingPhotos(false);
 
     const nextMap: Record<string, BatchPhotoUploadItem> = {};
@@ -287,6 +313,7 @@ export const CatalogImportModal: React.FC<CatalogImportModalProps> = ({
         failedCount += 1;
       }
     }
+    if (!isMountedRef.current) return;
     setPhotoTasksByKey(nextMap);
 
     if (failedCount > 0) {

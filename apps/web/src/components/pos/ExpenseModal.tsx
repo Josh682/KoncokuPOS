@@ -13,13 +13,15 @@ export interface ExpenseModalProps {
   isOpen: boolean;
   onClose: () => void;
   onExpenseCreated?: (expense: ExpenseEntity) => void;
-  repository?: Pick<IPosRepository, 'createExpense' | 'getExpenses'>;
+  repository?: Pick<IPosRepository, 'createExpense' | 'getExpenses'> & {
+    voidExpense?: IPosRepository['voidExpense'];
+  };
 }
 
 const CATEGORY_OPTIONS: ReadonlyArray<{ value: ExpenseCategory; label: string }> = [
-  { value: 'OPERATIONAL', label: 'Operasional' },
-  { value: 'SUPPLIES', label: 'Bahan / Galon / Es' },
-  { value: 'OTHER', label: 'Lainnya' },
+  { value: 'OPERATIONAL', label: 'Operasional Toko' },
+  { value: 'SUPPLIES', label: 'Bahan Baku & Stok' },
+  { value: 'OTHER', label: 'Keperluan Lainnya' },
 ];
 
 const PAYMENT_OPTIONS: ReadonlyArray<{ value: PaymentMethod; label: string }> = [
@@ -29,10 +31,19 @@ const PAYMENT_OPTIONS: ReadonlyArray<{ value: PaymentMethod; label: string }> = 
 ];
 
 const CATEGORY_LABELS: Record<ExpenseCategory, string> = {
-  OPERATIONAL: 'Operasional',
-  SUPPLIES: 'Bahan / Stok',
-  OTHER: 'Lainnya',
+  OPERATIONAL: 'Operasional Toko',
+  SUPPLIES: 'Bahan Baku & Stok',
+  OTHER: 'Keperluan Lainnya',
 };
+
+function isSameLocalDay(timestampMs: number, referenceDate: Date = new Date()): boolean {
+  const target = new Date(timestampMs);
+  return (
+    target.getFullYear() === referenceDate.getFullYear() &&
+    target.getMonth() === referenceDate.getMonth() &&
+    target.getDate() === referenceDate.getDate()
+  );
+}
 
 export function ExpenseModal({
   isOpen,
@@ -42,10 +53,8 @@ export function ExpenseModal({
 }: ExpenseModalProps) {
   const titleId = useId();
   const descInputId = useId();
-  const descHintId = useId();
   const descErrId = useId();
   const amountInputId = useId();
-  const amountHintId = useId();
   const amountErrId = useId();
 
   const dialogRef = useRef<HTMLDialogElement>(null);
@@ -69,6 +78,7 @@ export function ExpenseModal({
   const [todayTotal, setTodayTotal] = useState(0);
   const [isLoadingList, setIsLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
+  const [voidingId, setVoidingId] = useState<string | null>(null);
 
   const loadTodayExpenses = useCallback(async () => {
     setIsLoadingList(true);
@@ -184,6 +194,25 @@ export function ExpenseModal({
     }
   };
 
+  const handleVoidExpense = async (expense: ExpenseEntity) => {
+    if (!repository.voidExpense || voidingId || !isSameLocalDay(expense.created_at)) {
+      return;
+    }
+    setVoidingId(expense.id);
+    setListError(null);
+    setSuccessNotice(null);
+    try {
+      await repository.voidExpense(expense.id);
+      setTodayExpenses((prev) => prev.filter((item) => item.id !== expense.id));
+      setTodayTotal((prev) => Math.max(0, prev - expense.amount));
+      setSuccessNotice(`Dibatalkan: ${expense.description} (${formatRupiah(expense.amount)})`);
+    } catch (err) {
+      setListError(err instanceof Error ? err.message : 'Gagal membatalkan belanja mendadak');
+    } finally {
+      setVoidingId(null);
+    }
+  };
+
   return (
     <dialog
       ref={dialogRef}
@@ -199,28 +228,23 @@ export function ExpenseModal({
       className="m-auto w-[calc(100%-2rem)] max-w-2xl rounded-2xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-stone-900/60 backdrop:backdrop-blur-xs open:flex open:flex-col max-h-[90dvh] overflow-hidden"
     >
       <div className="flex max-h-[90dvh] flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-5 py-4">
-          <div>
-            <h2 id={titleId} className="text-lg font-extrabold text-stone-900">
-              Belanja / Pengeluaran Mendadak
-            </h2>
-            <p className="text-xs text-stone-500">
-              Catat pengeluaran shift (es batu, galon, susu, atau keperluan mendadak) ke buku kas harian.
-            </p>
-          </div>
+        <div className="flex shrink-0 items-center justify-between border-b border-[#0a3810] bg-[#0d4715] px-5 py-4 text-white">
+          <h2 id={titleId} className="text-lg font-extrabold text-white">
+            Belanja / Pengeluaran Mendadak
+          </h2>
           <button
             type="button"
             onClick={handleClose}
             disabled={isSubmitting}
             aria-label="Tutup modal belanja mendadak"
-            className="flex h-9 w-9 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100 disabled:opacity-50"
+            className="flex h-9 w-9 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20 disabled:opacity-50"
           >
             ✕
           </button>
         </div>
 
-        <div className="grid flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-12">
-          <form onSubmit={handleSubmit} noValidate className="space-y-4 md:col-span-7">
+        <div className="grid min-h-0 flex-1 grid-cols-1 gap-5 overflow-y-auto p-5 md:grid-cols-12 md:overflow-hidden">
+          <form onSubmit={handleSubmit} noValidate className="space-y-4 md:col-span-7 md:overflow-y-auto md:pr-1">
             {serverError && (
               <div role="alert" className="rounded-xl border border-red-200 bg-red-50 px-3.5 py-2.5 text-xs font-medium text-red-700">
                 {serverError}
@@ -248,16 +272,13 @@ export function ExpenseModal({
                 maxLength={255}
                 required
                 aria-invalid={descError ? 'true' : 'false'}
-                aria-describedby={descError ? `${descHintId} ${descErrId}` : descHintId}
+                aria-describedby={descError ? descErrId : undefined}
                 className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:ring-2 ${
                   descError
                     ? 'border-red-500 focus:border-red-500 focus:ring-red-200'
-                    : 'border-stone-300 focus:border-amber-600 focus:ring-amber-200'
+                    : 'border-stone-300 focus:border-[#ed7a32] focus:ring-amber-200'
                 }`}
               />
-              <p id={descHintId} className="mt-1 text-[11px] text-stone-400">
-                Minimal 3 karakter, tercatat permanen pada ledger pengeluaran.
-              </p>
               {descError && (
                 <p id={descErrId} className="mt-1 text-xs font-semibold text-red-600">
                   {descError}
@@ -280,7 +301,7 @@ export function ExpenseModal({
                       onClick={() => setCategory(opt.value)}
                       className={`min-h-[40px] rounded-xl border px-2 py-2 text-xs font-bold transition ${
                         active
-                          ? 'border-stone-900 bg-stone-900 text-white shadow-xs'
+                          ? 'border-[#0d4715] bg-[#0d4715] text-white shadow-xs'
                           : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
                       }`}
                     >
@@ -310,17 +331,14 @@ export function ExpenseModal({
                   placeholder="25000"
                   required
                   aria-invalid={amountError ? 'true' : 'false'}
-                  aria-describedby={amountError ? `${amountHintId} ${amountErrId}` : amountHintId}
+                  aria-describedby={amountError ? amountErrId : undefined}
                   className={`w-full rounded-xl border bg-white py-2.5 pl-10 pr-3.5 text-sm font-bold tabular-nums text-stone-900 outline-none focus:ring-2 ${
                     amountError
                       ? 'border-red-500 focus:border-red-500 focus:ring-red-200'
-                      : 'border-stone-300 focus:border-amber-600 focus:ring-amber-200'
+                      : 'border-stone-300 focus:border-[#ed7a32] focus:ring-amber-200'
                   }`}
                 />
               </div>
-              <p id={amountHintId} className="mt-1 text-[11px] text-stone-400">
-                {parsedAmount > 0 ? `Terbaca: ${formatRupiah(parsedAmount)}` : 'Masukkan nominal bulat tanpa titik/koma'}
-              </p>
               {amountError && (
                 <p id={amountErrId} className="mt-1 text-xs font-semibold text-red-600">
                   {amountError}
@@ -343,7 +361,7 @@ export function ExpenseModal({
                       onClick={() => setPaymentMethod(opt.value)}
                       className={`min-h-[40px] rounded-xl border px-2 py-2 text-xs font-bold transition ${
                         active
-                          ? 'border-amber-600 bg-amber-600 text-white shadow-xs'
+                          ? 'border-[#ed7a32] bg-[#ed7a32] text-white shadow-xs'
                           : 'border-stone-200 bg-stone-50 text-stone-700 hover:bg-stone-100'
                       }`}
                     >
@@ -366,18 +384,19 @@ export function ExpenseModal({
               <button
                 type="submit"
                 disabled={isSubmitting}
-                className="min-h-[44px] rounded-xl bg-amber-600 px-5 text-xs font-extrabold text-white shadow-sm hover:bg-amber-700 disabled:cursor-not-allowed disabled:opacity-50"
+                className="min-h-[44px] rounded-xl bg-[#ed7a32] px-5 text-xs font-extrabold text-white shadow-sm hover:bg-[#d66620] disabled:cursor-not-allowed disabled:opacity-50"
               >
                 {isSubmitting ? 'Menyimpan...' : 'Simpan Pengeluaran'}
               </button>
             </div>
           </form>
 
-          <section
-            aria-label="Belanja Hari Ini"
-            className="flex flex-col rounded-xl border border-stone-200 bg-stone-50/80 p-3.5 md:col-span-5"
-          >
-            <div className="mb-3 flex items-center justify-between border-b border-stone-200 pb-2">
+          <div className="md:col-span-5 md:relative md:min-h-0">
+            <section
+              aria-label="Belanja Hari Ini"
+              className="flex max-h-80 flex-col rounded-xl border border-stone-200 bg-stone-50/80 p-3.5 md:absolute md:inset-0 md:max-h-none"
+            >
+            <div className="mb-3 flex shrink-0 items-center justify-between border-b border-stone-200 pb-2">
               <div>
                 <h3 className="text-xs font-extrabold uppercase tracking-wider text-stone-700">
                   Belanja Hari Ini
@@ -397,44 +416,58 @@ export function ExpenseModal({
             </div>
 
             {listError && (
-              <p className="rounded-lg bg-red-50 p-2 text-[11px] font-medium text-red-600">
+              <p className="mb-2 shrink-0 rounded-lg bg-red-50 p-2 text-[11px] font-medium text-red-600">
                 {listError}
               </p>
             )}
 
             {!isLoadingList && !listError && todayExpenses.length === 0 && (
-              <p className="py-6 text-center text-xs text-stone-400">
+              <p className="py-6 text-center text-xs text-stone-500">
                 Belum ada pengeluaran mendadak tercatat hari ini.
               </p>
             )}
 
-            <ul className="max-h-64 space-y-2 overflow-y-auto pr-0.5">
-              {todayExpenses.map((exp) => (
-                <li
-                  key={exp.id}
-                  className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs shadow-2xs"
-                >
-                  <div className="flex items-start justify-between gap-2">
-                    <span className="font-semibold text-stone-800">{exp.description}</span>
-                    <span className="shrink-0 font-extrabold tabular-nums text-stone-900">
-                      {formatRupiah(exp.amount)}
-                    </span>
-                  </div>
-                  <div className="mt-1 flex items-center justify-between text-[10px] text-stone-500">
-                    <span>
-                      {CATEGORY_LABELS[exp.category]} • {exp.payment_method}
-                    </span>
-                    <span>
-                      {new Date(exp.created_at).toLocaleTimeString('id-ID', {
-                        hour: '2-digit',
-                        minute: '2-digit',
-                      })}
-                    </span>
-                  </div>
-                </li>
-              ))}
+            <ul className="min-h-0 flex-1 space-y-2 overflow-y-auto pr-0.5">
+              {todayExpenses.map((exp) => {
+                const canVoidToday = Boolean(repository.voidExpense) && isSameLocalDay(exp.created_at);
+                const isVoiding = voidingId === exp.id;
+                return (
+                  <li
+                    key={exp.id}
+                    className="rounded-lg border border-stone-200 bg-white px-3 py-2 text-xs shadow-2xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <span className="min-w-0 break-words font-semibold text-stone-800">{exp.description}</span>
+                      <span className="shrink-0 font-extrabold tabular-nums text-stone-900">
+                        {formatRupiah(exp.amount)}
+                      </span>
+                    </div>
+                    <div className="mt-1.5 flex items-center justify-between gap-2 text-[10px] text-stone-600">
+                      <span className="truncate">
+                        {CATEGORY_LABELS[exp.category]} • {exp.payment_method} •{' '}
+                        {new Date(exp.created_at).toLocaleTimeString('id-ID', {
+                          hour: '2-digit',
+                          minute: '2-digit',
+                        })}
+                      </span>
+                      {canVoidToday && (
+                        <button
+                          type="button"
+                          data-testid={`void-expense-${exp.id}`}
+                          disabled={isVoiding || voidingId !== null}
+                          onClick={() => void handleVoidExpense(exp)}
+                          className="shrink-0 rounded border border-red-200 bg-red-50 px-1.5 py-0.5 text-[10px] font-bold text-red-700 hover:bg-red-100 disabled:opacity-50"
+                        >
+                          {isVoiding ? 'Membatalkan...' : 'Batalkan'}
+                        </button>
+                      )}
+                    </div>
+                  </li>
+                );
+              })}
             </ul>
-          </section>
+            </section>
+          </div>
         </div>
       </div>
     </dialog>

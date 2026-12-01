@@ -1,7 +1,13 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useRef } from 'react';
 import type { VoidApproveInfoResponse } from '@koncoku/shared';
 import { posRepository } from '../services/posRepository';
+import {
+  computeRemainingSeconds,
+  isAbortError,
+  resolveVoidApprovalToken,
+} from '../utils/async';
 import { formatRupiah } from '../utils/format';
+import { BrandLogo } from '../components/common/BrandLogo';
 
 interface OwnerVoidApprovePageProps {
   token?: string;
@@ -12,25 +18,24 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
   token: propToken,
   initialInfo = null,
 }) => {
-  const [token, setToken] = useState<string>('');
+  const [token, setToken] = useState<string>(() => resolveVoidApprovalToken(propToken));
   const [info, setInfo] = useState<VoidApproveInfoResponse | null>(initialInfo);
-  const [loading, setLoading] = useState(initialInfo === null);
+  const [loading, setLoading] = useState(() => initialInfo === null && Boolean(resolveVoidApprovalToken(propToken)));
   const [isSubmitting, setIsSubmitting] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(() =>
+    resolveVoidApprovalToken(propToken) ? null : 'Token persetujuan tidak ditemukan pada tautan'
+  );
   const [isApproved, setIsApproved] = useState(initialInfo?.status === 'APPROVED');
   const [secondsRemaining, setSecondsRemaining] = useState<number | null>(() => {
     if (!initialInfo) return null;
-    return Math.max(0, Math.floor((initialInfo.expires_at - Date.now()) / 1000));
+    return computeRemainingSeconds(initialInfo.expires_at);
   });
+  const consumedInitialInfoRef = useRef(Boolean(initialInfo));
 
-  // Extract token from prop or URL query parameter
+  // Sync token when propToken changes dynamically
   useEffect(() => {
-    const resolved =
-      propToken ||
-      (typeof window !== 'undefined'
-        ? new URLSearchParams(window.location.search).get('token') || ''
-        : '');
-    setToken(resolved);
+    const resolved = resolveVoidApprovalToken(propToken);
+    setToken((prev) => (prev === resolved ? prev : resolved));
   }, [propToken]);
 
   // Load preview data from GET /api/void/approve-info (Anti-Prefetch safe!)
@@ -41,52 +46,68 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
       return;
     }
 
-    let isMounted = true;
+    if (consumedInitialInfoRef.current) {
+      consumedInitialInfoRef.current = false;
+      setError(null);
+      setLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
     setLoading(true);
+    setError(null);
 
     posRepository
-      .getVoidApproveInfo(token)
+      .getVoidApproveInfo(token, controller.signal)
       .then((data) => {
-        if (isMounted) {
-          setInfo(data);
-          setError(null);
-          if (data.status === 'APPROVED') {
-            setIsApproved(true);
-          }
-          const diff = Math.max(0, Math.floor((data.expires_at - Date.now()) / 1000));
-          setSecondsRemaining(diff);
+        if (controller.signal.aborted) return;
+        setInfo(data);
+        setError(null);
+        if (data.status === 'APPROVED') {
+          setIsApproved(true);
         }
+        setSecondsRemaining(computeRemainingSeconds(data.expires_at));
       })
       .catch((err) => {
-        if (isMounted) {
-          setError((err as Error)?.message || 'Gagal memuat rincian permohonan void');
-        }
+        if (controller.signal.aborted || isAbortError(err)) return;
+        setError((err as Error)?.message || 'Gagal memuat rincian permohonan void');
       })
       .finally(() => {
-        if (isMounted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      isMounted = false;
+      controller.abort();
     };
   }, [token]);
 
-  // Countdown timer
+  // Countdown timer without recreating interval every second
+  const targetExpiresAt = info?.expires_at ?? null;
+  const shouldTickCountdown =
+    Boolean(targetExpiresAt) &&
+    !isApproved &&
+    info?.status !== 'EXPIRED' &&
+    !info?.is_expired;
+
   useEffect(() => {
-    if (secondsRemaining === null || secondsRemaining <= 0) return;
+    if (!shouldTickCountdown || !targetExpiresAt) return;
+
+    const tick = (): number => {
+      const remaining = computeRemainingSeconds(targetExpiresAt);
+      setSecondsRemaining(remaining);
+      return remaining;
+    };
+
+    if (tick() <= 0) return;
 
     const interval = setInterval(() => {
-      setSecondsRemaining((prev) => {
-        if (prev === null || prev <= 1) {
-          clearInterval(interval);
-          return 0;
-        }
-        return prev - 1;
-      });
+      if (tick() <= 0) {
+        clearInterval(interval);
+      }
     }, 1000);
 
     return () => clearInterval(interval);
-  }, [secondsRemaining]);
+  }, [shouldTickCountdown, targetExpiresAt]);
 
   const handleApprove = async () => {
     if (!token || isSubmitting) return;
@@ -148,10 +169,10 @@ export const OwnerVoidApprovePage: React.FC<OwnerVoidApprovePageProps> = ({
       <div className="w-full max-w-[420px] rounded-3xl bg-stone-800 p-6 shadow-2xl border border-stone-700">
         {/* Header */}
         <div className="border-b border-stone-700 pb-4 text-center">
-          <div className="mx-auto flex h-10 w-10 items-center justify-center rounded-2xl bg-red-600 text-white font-mono font-black text-sm shadow-md">
-            ⚠️
+          <div className="mx-auto inline-flex rounded-2xl bg-stone-50 px-4 py-2 shadow-sm">
+            <BrandLogo className="h-8 w-auto object-contain" />
           </div>
-          <h1 className="mt-2 text-base font-black tracking-tight text-white uppercase">
+          <h1 className="mt-3 text-base font-black tracking-tight text-white uppercase">
             Otorisasi Pembatalan (Void)
           </h1>
           <p className="text-xs text-stone-300">

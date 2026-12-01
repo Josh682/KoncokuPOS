@@ -4,6 +4,7 @@ import { PublicReceiptPage } from './pages/PublicReceiptPage';
 import { OwnerVoidApprovePage } from './pages/OwnerVoidApprovePage';
 import { OwnerDashboardPage } from './pages/OwnerDashboardPage';
 import { OrderHistoryPage } from './pages/OrderHistoryPage';
+import { ReceivablesPage } from './pages/ReceivablesPage';
 import { SuccessReceiptModal } from './components/pos/SuccessReceiptModal';
 
 export interface AppProps {
@@ -46,6 +47,16 @@ export const App: React.FC<AppProps> = ({ initialPath }) => {
     return (
       <>
         <OrderHistoryPage />
+        <SuccessReceiptModal />
+      </>
+    );
+  }
+
+  // 5. Receivables / Piutang Page: /piutang or /receivables
+  if (currentPath.startsWith('/piutang') || currentPath.startsWith('/receivables')) {
+    return (
+      <>
+        <ReceivablesPage />
         <SuccessReceiptModal />
       </>
     );

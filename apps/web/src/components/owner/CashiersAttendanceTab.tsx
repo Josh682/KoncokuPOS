@@ -1,4 +1,4 @@
-import React, { useId, useState } from 'react';
+import React, { useEffect, useId, useRef, useState } from 'react';
 import {
   AdminCreateUserSchema,
   AdminUpdateUserSchema,
@@ -65,6 +65,7 @@ export const CashierModal: React.FC<CashierModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError(null);
 
     const normalizedUsername = username.trim().toLowerCase();
@@ -273,6 +274,15 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
   const [editingUser, setEditingUser] = useState<PublicUser | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [busyUserIds, setBusyUserIds] = useState<Record<string, boolean>>({});
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const [attFromDate, setAttFromDate] = useState<string>(() =>
     todayWibDateStr(Date.now() - 6 * 24 * 60 * 60 * 1000)
@@ -281,23 +291,38 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
   const [attUserId, setAttUserId] = useState<string>('');
 
   const handleToggleUserActive = async (u: PublicUser) => {
+    if (busyUserIds[u.id]) return;
+    setBusyUserIds((prev) => ({ ...prev, [u.id]: true }));
     setErrorMsg(null);
     setNotice(null);
     try {
       const next = u.is_active === 1 ? 0 : 1;
       await repository.updateCashierUser(u.id, { is_active: next });
+      if (!isMountedRef.current) return;
       setNotice(`Akun kasir "${u.name}" ${next === 1 ? 'diaktifkan kembali' : 'dinonaktifkan'}.`);
       await onRefreshUsers();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : 'Gagal mengubah status kasir');
+    } finally {
+      if (isMountedRef.current) {
+        setBusyUserIds((prev) => {
+          const nextState = { ...prev };
+          delete nextState[u.id];
+          return nextState;
+        });
+      }
     }
   };
 
   const handleDeleteUser = async (u: PublicUser) => {
+    if (busyUserIds[u.id]) return;
+    setBusyUserIds((prev) => ({ ...prev, [u.id]: true }));
     setErrorMsg(null);
     setNotice(null);
     try {
       const res = await repository.deleteCashierUser(u.id);
+      if (!isMountedRef.current) return;
       if (res.deactivated) {
         setNotice(
           `Akun "@${u.username}" dinonaktifkan (soft-delete) karena memiliki histori transaksi/absensi.`
@@ -307,7 +332,16 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
       }
       await onRefreshUsers();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setErrorMsg(err instanceof Error ? err.message : 'Gagal menghapus akun kasir');
+    } finally {
+      if (isMountedRef.current) {
+        setBusyUserIds((prev) => {
+          const nextState = { ...prev };
+          delete nextState[u.id];
+          return nextState;
+        });
+      }
     }
   };
 
@@ -421,26 +455,33 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
+                            disabled={Boolean(busyUserIds[u.id])}
                             onClick={() => {
                               setEditingUser(u);
                               setModalKey((k) => k + 1);
                               setIsModalOpen(true);
                             }}
-                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
                           >
                             Edit
                           </button>
                           <button
                             type="button"
+                            disabled={Boolean(busyUserIds[u.id])}
                             onClick={() => void handleToggleUserActive(u)}
-                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
                           >
-                            {u.is_active === 1 ? 'Nonaktifkan' : 'Aktifkan'}
+                            {busyUserIds[u.id]
+                              ? '...'
+                              : u.is_active === 1
+                                ? 'Nonaktifkan'
+                                : 'Aktifkan'}
                           </button>
                           <button
                             type="button"
+                            disabled={Boolean(busyUserIds[u.id])}
                             onClick={() => void handleDeleteUser(u)}
-                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                           >
                             Hapus
                           </button>
@@ -462,10 +503,10 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                 id={attendanceTitleId}
                 className="text-sm font-black text-stone-900 uppercase tracking-wider"
               >
-                Laporan Absensi Login Kasir (Silent Ledger)
+                Laporan Absensi Login &amp; Logout Kasir
               </h2>
               <p className="mt-0.5 text-xs text-stone-600">
-                Tercatat otomatis di server setiap kali akun kasir berhasil login.
+                Tercatat otomatis di server setiap kali akun kasir login dan logout.
               </p>
             </div>
 
@@ -515,10 +556,11 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
             aria-labelledby={attendanceTitleId}
             className="overflow-x-auto max-h-[420px]"
           >
-            <table className="w-full min-w-[440px] border-collapse text-left text-xs">
+            <table className="w-full min-w-[540px] border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-stone-50 border-b border-stone-200">
                 <tr className="font-bold text-stone-600 uppercase">
                   <th scope="col" className="py-3 px-4 bg-stone-50">Waktu Login (WIB)</th>
+                  <th scope="col" className="py-3 px-4 bg-stone-50">Waktu Logout (WIB)</th>
                   <th scope="col" className="py-3 px-4 bg-stone-50">Nama Kasir</th>
                   <th scope="col" className="py-3 px-4 bg-stone-50">Username</th>
                 </tr>
@@ -526,8 +568,8 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
               <tbody className="divide-y divide-stone-100">
                 {attendanceLogs.length === 0 ? (
                   <tr>
-                    <td colSpan={3} className="py-8 text-center text-stone-500">
-                      Belum ada catatan login kasir pada rentang tanggal ini.
+                    <td colSpan={4} className="py-8 text-center text-stone-500">
+                      Belum ada catatan absensi kasir pada rentang tanggal ini.
                     </td>
                   </tr>
                 ) : (
@@ -535,6 +577,15 @@ export const CashiersAttendanceTab: React.FC<CashiersAttendanceTabProps> = ({
                     <tr key={log.id} className="hover:bg-stone-50/70">
                       <td className="py-2.5 px-4 font-mono text-[11px] font-semibold text-stone-800">
                         {formatWibTimestamp(log.login_at)}
+                      </td>
+                      <td className="py-2.5 px-4 font-mono text-[11px] font-semibold text-stone-800">
+                        {log.logout_at ? (
+                          formatWibTimestamp(log.logout_at)
+                        ) : (
+                          <span className="inline-block rounded-full border border-emerald-200 bg-emerald-50 px-2 py-0.5 font-sans text-[10px] font-bold text-emerald-800">
+                            Belum Logout
+                          </span>
+                        )}
                       </td>
                       <td className="py-2.5 px-4 font-bold text-stone-900">{log.name_snapshot}</td>
                       <td className="py-2.5 px-4 font-mono text-stone-600">

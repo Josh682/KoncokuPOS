@@ -74,24 +74,52 @@ const VERSION_SPECS: VersionSpec[] = [
   { version: 3, dataCapacityBytes: 44, eccPerBlock: 26, totalBlocks: 1, alignmentPatternCenters: [6, 22] },
   { version: 4, dataCapacityBytes: 64, eccPerBlock: 18, totalBlocks: 2, alignmentPatternCenters: [6, 26] },
   { version: 5, dataCapacityBytes: 86, eccPerBlock: 24, totalBlocks: 2, alignmentPatternCenters: [6, 30] },
+  { version: 6, dataCapacityBytes: 108, eccPerBlock: 16, totalBlocks: 4, alignmentPatternCenters: [6, 34] },
+  { version: 7, dataCapacityBytes: 124, eccPerBlock: 18, totalBlocks: 4, alignmentPatternCenters: [6, 22, 38] },
+  { version: 8, dataCapacityBytes: 154, eccPerBlock: 22, totalBlocks: 4, alignmentPatternCenters: [6, 24, 42] },
+  { version: 9, dataCapacityBytes: 182, eccPerBlock: 22, totalBlocks: 5, alignmentPatternCenters: [6, 26, 46] },
+  { version: 10, dataCapacityBytes: 216, eccPerBlock: 26, totalBlocks: 5, alignmentPatternCenters: [6, 28, 50] },
 ];
 
+export const MAX_QR_UTF8_BYTES = 213;
+
+function fitsByteMode(spec: VersionSpec, byteLength: number): boolean {
+  const charCountBits = spec.version <= 9 ? 8 : 16;
+  return 4 + charCountBits + byteLength * 8 <= spec.dataCapacityBytes * 8;
+}
+
 /**
- * Generate 2D boolean grid for QR code
+ * Computes the ISO/IEC 18004 Golay (18,6) BCH version information string for versions >= 7.
+ */
+export function encodeQrVersionInfo(version: number): number {
+  let d = version << 12;
+  for (let i = 5; i >= 0; i--) {
+    if ((d & (1 << (i + 12))) !== 0) {
+      d ^= 0x1f25 << i;
+    }
+  }
+  return (version << 12) | d;
+}
+
+/**
+ * Generate 2D boolean grid for QR code (Versions 1 to 10, ECC Level M)
  */
 export function generateQrMatrix(text: string): boolean[][] {
   const utf8Data = new TextEncoder().encode(text);
 
-  // Find smallest version that fits
-  let spec = VERSION_SPECS.find((s) => s.dataCapacityBytes >= utf8Data.length + 3);
+  // Find smallest version that fits Byte Mode payload without truncation
+  const spec = VERSION_SPECS.find((s) => fitsByteMode(s, utf8Data.length));
   if (!spec) {
-    spec = VERSION_SPECS[VERSION_SPECS.length - 1]!;
+    throw new Error(
+      `QR payload (${utf8Data.length} bytes) exceeds max supported capacity (${MAX_QR_UTF8_BYTES} bytes)`
+    );
   }
 
   const { version, dataCapacityBytes, eccPerBlock, totalBlocks, alignmentPatternCenters } = spec;
   const size = 17 + 4 * version;
+  const charCountBits = version <= 9 ? 8 : 16;
 
-  // 1. Bit Buffer: Mode (8-bit Byte: 0100) + Char Count (8 bits) + Data + Terminator + Padding
+  // 1. Bit Buffer: Mode (8-bit Byte: 0100) + Char Count (8 or 16 bits) + Data + Terminator + Padding
   const bitArray: number[] = [];
   function pushBits(val: number, len: number) {
     for (let i = len - 1; i >= 0; i--) {
@@ -100,7 +128,7 @@ export function generateQrMatrix(text: string): boolean[][] {
   }
 
   pushBits(0b0100, 4); // Byte mode
-  pushBits(utf8Data.length, 8); // 8-bit character count indicator for v1-9
+  pushBits(utf8Data.length, charCountBits);
   for (const byte of utf8Data) {
     pushBits(byte, 8);
   }
@@ -132,15 +160,18 @@ export function generateQrMatrix(text: string): boolean[][] {
     dataBytes[i] = b;
   }
 
-  // Split into blocks and generate ECC
-  const blockSize = Math.floor(dataCapacityBytes / totalBlocks);
+  // Split into ISO/IEC 18004 Group 1 (shorter) and Group 2 (longer) blocks and generate ECC
+  const baseBlockSize = Math.floor(dataCapacityBytes / totalBlocks);
+  const largerBlockCount = dataCapacityBytes % totalBlocks;
+  const smallerBlockCount = totalBlocks - largerBlockCount;
   const allBlocksData: Uint8Array[] = [];
   const allBlocksEcc: Uint8Array[] = [];
 
+  let blockOffset = 0;
   for (let b = 0; b < totalBlocks; b++) {
-    const start = b * blockSize;
-    const end = b === totalBlocks - 1 ? dataCapacityBytes : (b + 1) * blockSize;
-    const blockData = dataBytes.subarray(start, end);
+    const len = b < smallerBlockCount ? baseBlockSize : baseBlockSize + 1;
+    const blockData = dataBytes.subarray(blockOffset, blockOffset + len);
+    blockOffset += len;
     allBlocksData.push(blockData);
     allBlocksEcc.push(calculateEcc(blockData, eccPerBlock));
   }
@@ -240,6 +271,18 @@ export function generateQrMatrix(text: string): boolean[][] {
   }
   for (let i = size - 7; i < size; i++) {
     if (matrix[i]![8] === null) matrix[i]![8] = false;
+  }
+
+  // Write 18-bit BCH Version Information (Versions >= 7) before data placement
+  if (version >= 7) {
+    const versionBits = encodeQrVersionInfo(version);
+    for (let i = 0; i < 18; i++) {
+      const bit = ((versionBits >>> i) & 1) === 1;
+      const r = Math.floor(i / 3);
+      const c = size - 11 + (i % 3);
+      matrix[r]![c] = bit;
+      matrix[c]![r] = bit;
+    }
   }
 
   // 6. Data Placement in zigzag columns

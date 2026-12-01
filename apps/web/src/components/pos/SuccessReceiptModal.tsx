@@ -1,8 +1,14 @@
 import React, { useEffect, useCallback } from 'react';
 import { useCartStore } from '../../stores/cartStore';
-import { formatRupiah } from '../../utils/format';
-import { buildCustomerWhatsAppUrl, type PublicReceiptData } from '@koncoku/shared';
+import { formatRupiah, resolveReceiptDiscountSummary } from '../../utils/format';
+import {
+  buildCustomerWhatsAppUrl,
+  computeReceivableStatus,
+  formatIndonesianDate,
+  type PublicReceiptData,
+} from '@koncoku/shared';
 import { DigitalReceiptQr } from '../common/DigitalReceiptQr';
+import { ReceivableStatusBadge } from '../receivables/ReceivableStatusBadge';
 
 interface SuccessReceiptModalProps {
   receipt?: PublicReceiptData | null;
@@ -19,9 +25,11 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
   const receipt = propReceipt !== undefined ? propReceipt : storeReceipt;
   const resetCheckout = onClose || storeReset;
 
-  const receiptUrl = receipt
-    ? `https://pos.koncoku.com/r/${receipt.invoice_number}`
-    : '';
+  const appOrigin =
+    typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://pos.koncoku.com';
+  const receiptUrl = receipt ? `${appOrigin}/r/${receipt.invoice_number}` : '';
 
   const waUrl = receipt
     ? buildCustomerWhatsAppUrl({
@@ -29,6 +37,10 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
         customerName: receipt.customer_name_snapshot,
         invoiceNumber: receipt.invoice_number,
         totalAmount: receipt.total_amount,
+        paymentMethod: receipt.payment_method,
+        dueDate: receipt.due_date,
+        remainingAmount: receipt.remaining_amount,
+        baseUrl: appOrigin,
       })
     : '';
 
@@ -61,13 +73,26 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
 
   if (!receipt) return null;
 
+  const isTempoReceipt = receipt.payment_method === 'TEMPO';
+  const paidAmount = isTempoReceipt
+    ? (receipt.paid_amount ?? 0)
+    : (receipt.paid_amount ?? receipt.total_amount);
+  const receivableStatus = isTempoReceipt
+    ? computeReceivableStatus({
+        totalAmount: receipt.total_amount,
+        paidAmount,
+        dueDate: receipt.due_date ?? null,
+      })
+    : null;
+  const discountSummary = resolveReceiptDiscountSummary(receipt);
+
   return (
     <div
       data-testid="success-receipt-modal"
       className="fixed inset-0 z-50 flex items-center justify-center bg-black/50 backdrop-blur-sm p-4 overflow-y-auto"
     >
       <div className="w-full max-w-md rounded-2xl bg-white p-6 shadow-2xl border border-stone-200 animate-in fade-in zoom-in-95 duration-150 my-auto">
-        {/* Header with Green Stamp */}
+        {/* Header with Dynamic Stamp */}
         <div className="flex items-center justify-between border-b border-stone-100 pb-3">
           <div>
             <span className="text-[11px] font-bold text-stone-600 tracking-wider uppercase">
@@ -77,9 +102,13 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
               {receipt.invoice_number}
             </h2>
           </div>
-          <span className="rounded-lg bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 border border-emerald-300">
-            LUNAS
-          </span>
+          {receivableStatus ? (
+            <ReceivableStatusBadge status={receivableStatus} />
+          ) : (
+            <span className="rounded-lg bg-emerald-100 px-3 py-1 text-xs font-bold text-emerald-800 border border-emerald-300">
+              LUNAS
+            </span>
+          )}
         </div>
 
         {/* Customer & Payment Info */}
@@ -118,7 +147,7 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
                   <span
                     className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
                       receipt.customer_membership_snapshot === 'KOMPENI'
-                        ? 'bg-indigo-100 text-indigo-800'
+                        ? 'bg-coffee-100 text-coffee-800'
                         : 'bg-amber-100 text-amber-800'
                     }`}
                   >
@@ -174,20 +203,15 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
 
         {/* Financial Calculation */}
         <div className="mt-3 space-y-1 border-t border-stone-100 pt-2.5 text-xs">
-          {(receipt.discount_amount ?? 0) > 0 && (
+          {discountSummary.hasDiscount && (
             <>
               <div className="flex justify-between text-stone-600">
                 <span>Subtotal Awal</span>
-                <span>
-                  {formatRupiah(
-                    receipt.subtotal_before_discount ??
-                      receipt.total_amount + (receipt.discount_amount ?? 0)
-                  )}
-                </span>
+                <span>{formatRupiah(discountSummary.initialSubtotal)}</span>
               </div>
               <div className="flex justify-between font-semibold text-rose-700">
                 <span>Total Diskon</span>
-                <span>-{formatRupiah(receipt.discount_amount ?? 0)}</span>
+                <span>-{formatRupiah(discountSummary.totalDiscount)}</span>
               </div>
             </>
           )}
@@ -196,6 +220,30 @@ export const SuccessReceiptModal: React.FC<SuccessReceiptModalProps> = ({
             <span>Total Bayar</span>
             <span>{formatRupiah(receipt.total_amount)}</span>
           </div>
+
+          {receivableStatus && (
+            <div
+              data-testid="receipt-tempo-summary"
+              className="mt-2 space-y-1 rounded-xl border border-[#DFCFC0] bg-[#F6F1E7] p-2.5 text-xs"
+            >
+              <div className="flex justify-between text-[#5C3D28]">
+                <span>Jatuh Tempo</span>
+                <span className="font-bold text-[#2B1B12]">
+                  {receipt.due_date ? formatIndonesianDate(receipt.due_date) : 'Belum ditentukan'}
+                </span>
+              </div>
+              <div className="flex justify-between text-[#5C3D28]">
+                <span>Sisa Tagihan</span>
+                <span className="font-black text-[#b34f14]">
+                  {formatRupiah(receivableStatus.remaining_amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-0.5 text-[#5C3D28]">
+                <span>Status Nota</span>
+                <ReceivableStatusBadge status={receivableStatus} />
+              </div>
+            </div>
+          )}
 
           {receipt.payment_method === 'CASH' && (
             <>

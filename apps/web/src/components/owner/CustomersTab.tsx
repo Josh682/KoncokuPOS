@@ -16,8 +16,7 @@ interface MembershipTableProps {
   testId: string;
   title: string;
   subtitle: string;
-  badgeLabel: string;
-  badgeClass: string;
+  headerClass: string;
   customers: CustomerEntity[];
   searchQuery: string;
   isLoading: boolean;
@@ -29,8 +28,7 @@ const MembershipCustomerTable: React.FC<MembershipTableProps> = ({
   testId,
   title,
   subtitle,
-  badgeLabel,
-  badgeClass,
+  headerClass,
   customers,
   searchQuery,
   isLoading,
@@ -75,24 +73,19 @@ const MembershipCustomerTable: React.FC<MembershipTableProps> = ({
       data-testid={testId}
       className="rounded-3xl border border-stone-200 bg-white shadow-sm overflow-hidden owner-panel-containment"
     >
-      <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 p-5">
+      <div className={`flex flex-wrap items-center justify-between gap-3 border-b p-5 ${headerClass}`}>
         <div>
-          <div className="flex items-center gap-2">
-            <h2 id={headingId} className="text-sm font-black text-stone-900 uppercase tracking-wider">
-              {title}
-            </h2>
-            <span className={`rounded-full px-2.5 py-0.5 text-[10px] font-black ${badgeClass}`}>
-              {badgeLabel}
-            </span>
-          </div>
-          <p className="mt-0.5 text-xs text-stone-600">{subtitle}</p>
+          <h2 id={headingId} className="text-sm font-black text-white uppercase tracking-wider">
+            {title}
+          </h2>
+          <p className="mt-0.5 text-xs text-white/90">{subtitle}</p>
         </div>
 
         <div className="text-right">
-          <div className="text-[11px] font-bold text-stone-500 uppercase">
+          <div className="text-[11px] font-bold text-white/85 uppercase">
             {filteredAndSorted.length} Pelanggan
           </div>
-          <div className="font-mono text-sm font-black text-stone-900">
+          <div className="font-mono text-sm font-black text-white">
             {formatRupiah(groupTotalSpent)}
           </div>
         </div>
@@ -177,7 +170,7 @@ const MembershipCustomerTable: React.FC<MembershipTableProps> = ({
             ) : filteredAndSorted.length === 0 ? (
               <tr>
                 <td colSpan={5} className="py-8 text-center text-stone-500">
-                  Belum ada data pelanggan {badgeLabel}.
+                  Belum ada data pelanggan.
                 </td>
               </tr>
             ) : (
@@ -241,9 +234,8 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         <MembershipCustomerTable
           testId="customers-konco-table"
           title="Tabel Membership Konco"
-          subtitle="Pelanggan perseorangan (diurutkan berdasarkan Total Expenses terbesar)"
-          badgeLabel="KONCO"
-          badgeClass="bg-amber-100 text-amber-900"
+          subtitle="Pelanggan perseorangan"
+          headerClass="bg-[#ed7a32] border-[#d66620] text-white"
           customers={konco}
           searchQuery={searchQuery}
           isLoading={isLoading}
@@ -252,9 +244,8 @@ export const CustomersTab: React.FC<CustomersTabProps> = ({
         <MembershipCustomerTable
           testId="customers-kompeni-table"
           title="Tabel Membership Kompeni"
-          subtitle="Partner B2B / Owner toko kopi lain (urutan Total Expenses terbesar)"
-          badgeLabel="KOMPENI"
-          badgeClass="bg-indigo-100 text-indigo-900"
+          subtitle="Partner B2B / Owner toko kopi lain"
+          headerClass="bg-[#5C3D28] border-[#4A3020] text-white"
           customers={kompeni}
           searchQuery={searchQuery}
           isLoading={isLoading}

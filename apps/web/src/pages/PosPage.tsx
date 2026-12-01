@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { LocalProduct, TransactionListItem, ItemCustomization } from '@koncoku/shared';
 import { posRepository, type ProductFilterCategory } from '../services/posRepository';
 import { useAuthStore } from '../stores/authStore';
@@ -18,6 +18,8 @@ import { OutOfStockSummary } from '../components/pos/OutOfStockSummary';
 import { ShiftStockModal } from '../components/pos/ShiftStockModal';
 import { CustomMenuModal } from '../components/pos/CustomMenuModal';
 import { ExpenseModal } from '../components/pos/ExpenseModal';
+import { OfflineConflictModal } from '../components/pos/OfflineConflictModal';
+import { BrandLogo } from '../components/common/BrandLogo';
 import { isProductOutOfStock } from '../utils/format';
 
 export const PosPage: React.FC = () => {
@@ -32,8 +34,6 @@ export const PosPage: React.FC = () => {
   }>({ isOpen: false, filterEmpty: false });
   const [isCustomMenuModalOpen, setIsCustomMenuModalOpen] = useState(false);
   const [isExpenseModalOpen, setIsExpenseModalOpen] = useState(false);
-  const [isSyncing, setIsSyncing] = useState(false);
-  const [syncVersion, setSyncVersion] = useState(1);
 
   // Drink & Product Customization Modal State
   const [customizingProduct, setCustomizingProduct] = useState<{
@@ -52,6 +52,8 @@ export const PosPage: React.FC = () => {
 
   // Offline Queue State
   const [offlineQueueCount, setOfflineQueueCount] = useState(0);
+  const [failedQueueCount, setFailedQueueCount] = useState(0);
+  const [isOfflineConflictModalOpen, setIsOfflineConflictModalOpen] = useState(false);
   const [isFlushingQueue, setIsFlushingQueue] = useState(false);
 
   const storeUser = useAuthStore((s) => s.user);
@@ -101,7 +103,7 @@ export const PosPage: React.FC = () => {
     [customizingProduct, addItem, updateItemCustomization, setQty]
   );
 
-  // 1. Zero-Latency Read from local Dexie.js (<10ms)
+  // 1. Zero-Latency Read from local Dexie.js (<10ms, strictly 0 HTTP calls)
   const refreshProductsFromDexie = useCallback(async () => {
     try {
       const [items, allItems, activeDiscounts] = await Promise.all([
@@ -113,37 +115,36 @@ export const PosPage: React.FC = () => {
       setAllCatalogProducts(allItems);
       setOutOfStockProducts(allItems.filter(isProductOutOfStock));
       setDiscounts(activeDiscounts);
-
-      const meta = await posRepository.db.sync_meta.get('catalog_version');
-      if (meta) {
-        setSyncVersion(parseInt(meta.value, 10));
-      }
     } catch (err) {
       console.error('Failed to query local Dexie database:', err);
     }
   }, [searchQuery, selectedCategory, setDiscounts]);
 
-  // Query Dexie whenever category or query changes
+  const refreshProductsRef = useRef(refreshProductsFromDexie);
+  useEffect(() => {
+    refreshProductsRef.current = refreshProductsFromDexie;
+  }, [refreshProductsFromDexie]);
+
+  // Query Dexie whenever category or query changes (purely local, 0 network requests)
   useEffect(() => {
     refreshProductsFromDexie();
   }, [refreshProductsFromDexie]);
 
-  // 2. Initial catalog sync on mount (Zero-Read Sync)
+  // 2. Initial / Manual catalog sync (decoupled from searchQuery/selectedCategory)
   const handleSync = useCallback(async () => {
-    setIsSyncing(true);
     try {
-      const result = await posRepository.syncCatalogIfNeeded();
-      setSyncVersion(result.version);
-      await refreshProductsFromDexie();
-    } finally {
-      setIsSyncing(false);
+      await posRepository.syncCatalogIfNeeded();
+      await refreshProductsRef.current();
+    } catch {
+      // Offline mode continues using local Dexie
     }
-  }, [refreshProductsFromDexie]);
+  }, []);
 
   const refreshOfflineCount = useCallback(async () => {
     try {
-      const count = await posRepository.getOfflineQueueCount();
-      setOfflineQueueCount(count);
+      const summary = await posRepository.getOfflineQueueSummary();
+      setOfflineQueueCount(summary.pendingCount);
+      setFailedQueueCount(summary.failedCount);
     } catch {
       // ignore
     }
@@ -155,27 +156,45 @@ export const PosPage: React.FC = () => {
       const result = await posRepository.flushOfflineQueue();
       await refreshOfflineCount();
       if (result.syncedCount > 0) {
-        await refreshProductsFromDexie();
+        await refreshProductsRef.current();
+      }
+      if (result.failedCount > 0) {
+        setIsOfflineConflictModalOpen(true);
       }
     } finally {
       setIsFlushingQueue(false);
     }
-  }, [refreshOfflineCount, refreshProductsFromDexie]);
+  }, [refreshOfflineCount]);
 
   useEffect(() => {
-    handleSync();
+    if (user || isAuthenticated) {
+      void handleSync();
+      if (typeof navigator === 'undefined' || navigator.onLine !== false) {
+        void posRepository.getOfflineQueueSummary().then((summary) => {
+          if (summary.pendingCount > 0) {
+            void handleFlushOfflineQueue();
+          }
+        });
+      }
+    }
+  }, [handleSync, handleFlushOfflineQueue, isAuthenticated, user?.id]);
+
+  useEffect(() => {
     refreshOfflineCount();
     const interval = setInterval(refreshOfflineCount, 5000);
     return () => clearInterval(interval);
-  }, [handleSync, refreshOfflineCount]);
+  }, [refreshOfflineCount]);
 
   // 3. Global 'Enter' key shortcut to submit checkout when valid
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Enter') {
         const activeTag = document.activeElement?.tagName.toLowerCase();
-        // Do not intercept Enter if typing inside text input or modal is open
+        const hasActiveSession = isAuthenticated && Boolean(user);
+        // Do not intercept Enter if typing inside text input, interactive button/select, unauthenticated, or any modal is open
         if (
+          hasActiveSession &&
+          !customizingProduct &&
           !isConfirmationOpen &&
           !lastReceipt &&
           !isSubmitting &&
@@ -183,11 +202,15 @@ export const PosPage: React.FC = () => {
           !shiftStockModalState.isOpen &&
           !isCustomMenuModalOpen &&
           !isExpenseModalOpen &&
+          !isOfflineConflictModalOpen &&
           !selectedTxForVoid &&
           !activeWaitingVoid &&
           canCheckout &&
           activeTag !== 'input' &&
-          activeTag !== 'textarea'
+          activeTag !== 'textarea' &&
+          activeTag !== 'select' &&
+          activeTag !== 'button' &&
+          activeTag !== 'a'
         ) {
           e.preventDefault();
           submitCheckout(posRepository)
@@ -205,6 +228,9 @@ export const PosPage: React.FC = () => {
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
   }, [
+    isAuthenticated,
+    user,
+    customizingProduct,
     canCheckout,
     isConfirmationOpen,
     lastReceipt,
@@ -213,6 +239,7 @@ export const PosPage: React.FC = () => {
     shiftStockModalState.isOpen,
     isCustomMenuModalOpen,
     isExpenseModalOpen,
+    isOfflineConflictModalOpen,
     selectedTxForVoid,
     activeWaitingVoid,
     submitCheckout,
@@ -225,39 +252,12 @@ export const PosPage: React.FC = () => {
   }, [handleSync]);
 
   return (
-    <div className="flex flex-col h-screen w-screen overflow-hidden bg-stone-100 font-sans text-stone-900 select-none">
+    <div className="flex flex-col h-screen w-screen overflow-hidden bg-[#0d4715] font-sans text-stone-900 select-none">
       {/* Username & Password Login Modal Overlay */}
       {!isAuthenticated && <LoginModal />}
 
       {/* Confirmation Modals */}
       <ClearCartModal />
-
-      {/* Banner Khusus Mode Owner */}
-      {user?.role === 'OWNER' && (
-        <div
-          data-testid="owner-mode-banner"
-          className="w-full shrink-0 bg-amber-500 text-stone-950 px-4 py-1.5 flex items-center justify-between text-xs font-bold shadow-xs z-30"
-        >
-          <div className="flex items-center gap-2">
-            <span className="text-base">👑</span>
-            <span>
-              <strong>Mode Owner Aktif:</strong> Anda sedang membuka Layar Kasir sebagai Owner.
-            </span>
-          </div>
-          <button
-            type="button"
-            data-testid="banner-back-to-owner-button"
-            onClick={() => {
-              window.history.pushState({}, '', '/owner');
-              window.dispatchEvent(new PopStateEvent('popstate'));
-            }}
-            className="flex items-center gap-1.5 rounded-lg bg-stone-950 text-white px-3 py-1 text-xs font-bold hover:bg-stone-800 active:scale-95 transition-all shadow-xs"
-          >
-            <span>←</span>
-            <span>Kembali ke Halaman Owner</span>
-          </button>
-        </div>
-      )}
 
       {/* Cashier History & Void Modals */}
       <TransactionHistoryModal
@@ -336,6 +336,16 @@ export const PosPage: React.FC = () => {
         onClose={() => setIsExpenseModalOpen(false)}
       />
 
+      {/* Offline Queue Conflict Management Modal */}
+      <OfflineConflictModal
+        isOpen={isOfflineConflictModalOpen}
+        onClose={() => setIsOfflineConflictModalOpen(false)}
+        onResolved={async () => {
+          await refreshOfflineCount();
+          await refreshProductsRef.current();
+        }}
+      />
+
       {/* Main Split-Screen Container */}
       <div className="flex h-full w-full flex-col lg:flex-row overflow-hidden p-3 gap-3">
         {/* ========================================================= */}
@@ -345,24 +355,28 @@ export const PosPage: React.FC = () => {
           data-testid="left-catalog-panel"
           className="flex h-full w-full lg:w-[65%] flex-col rounded-2xl border border-stone-200 bg-white p-4 shadow-sm overflow-hidden"
         >
-          {/* Header Bar: Brand, Quick Shift Actions, History Button, Cashier Info, Logout */}
+          {/* Header Bar: Brand Logo, Quick Shift Actions, History Button, Cashier Info, Logout */}
           <div className="flex flex-wrap items-center justify-between gap-2 border-b border-stone-100 pb-3 mb-3">
-            <div className="flex items-center gap-2.5">
-              <div className="flex h-8 w-8 items-center justify-center rounded-xl bg-stone-900 text-xs font-black text-white shadow-sm font-mono">
-                KC
-              </div>
-              <div>
-                <h1 className="text-sm font-black tracking-tight text-stone-900 leading-none">
-                  KONCOKU POS
-                </h1>
-                <span className="text-[10px] font-medium text-stone-600">
-                  Cafe &amp; Roastery Edition
-                </span>
-              </div>
+            <div className="flex items-center shrink-0">
+              <BrandLogo className="h-9 w-auto object-contain" />
             </div>
 
             {/* Actions: Offline Queue Indicator, Quick Cashier Modals, Back-Office Owner, History, Cashier status & Logout */}
             <div className="flex flex-wrap items-center justify-end gap-2">
+              {/* Failed Offline Sync Conflict Button */}
+              {failedQueueCount > 0 && (
+                <button
+                  type="button"
+                  data-testid="offline-conflict-indicator"
+                  onClick={() => setIsOfflineConflictModalOpen(true)}
+                  title="Tinjau transaksi offline yang gagal sinkronisasi"
+                  className="flex items-center gap-1.5 rounded-xl border border-rose-300 bg-rose-50 px-3 py-1.5 text-xs font-bold text-rose-800 hover:bg-rose-100 active:scale-95 transition-all shadow-sm"
+                >
+                  <span>⚠</span>
+                  <span>Gagal Sync ({failedQueueCount})</span>
+                </button>
+              )}
+
               {/* Antrean Offline Indicator Button */}
               {offlineQueueCount > 0 && (
                 <button
@@ -387,36 +401,22 @@ export const PosPage: React.FC = () => {
                     window.history.pushState({}, '', '/owner');
                     window.dispatchEvent(new PopStateEvent('popstate'));
                   }}
-                  className="flex items-center gap-1.5 rounded-xl border border-amber-400 bg-amber-100 px-3 py-1.5 text-xs font-black text-amber-950 hover:bg-amber-200 active:scale-95 transition-all shadow-xs"
+                  className="flex items-center gap-1.5 rounded-xl border border-coffee-300 bg-coffee-50 px-3 py-1.5 text-xs font-black text-coffee-900 hover:bg-coffee-100 active:scale-95 transition-all shadow-xs"
                   title="Kembali ke Halaman Owner (Back-Office)"
                 >
                   <span>←</span>
-                  <span>👑</span>
                   <span>Kembali ke Halaman Owner</span>
                 </button>
               )}
-
-              {/* 1-Cart Custom Menu Button */}
-              <button
-                type="button"
-                data-testid="open-custom-menu-button"
-                onClick={() => setIsCustomMenuModalOpen(true)}
-                className="flex items-center gap-1 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-bold text-amber-900 hover:bg-amber-100 active:scale-95 transition-all shadow-xs"
-                title="Tambah menu custom sementara untuk 1 keranjang aktif"
-              >
-                <span>＋</span>
-                <span>Menu Custom</span>
-              </button>
 
               {/* Shift Ad-Hoc Expense Button (Belanja Mendadak) */}
               <button
                 type="button"
                 data-testid="open-expense-modal-button"
                 onClick={() => setIsExpenseModalOpen(true)}
-                className="flex items-center gap-1 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+                className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
                 title="Catat belanja/pengeluaran mendadak shift"
               >
-                <span>🧾</span>
                 <span>Belanja Mendadak</span>
               </button>
 
@@ -428,13 +428,25 @@ export const PosPage: React.FC = () => {
                 className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
                 title="Atur menu kosong / stok shift saat opening atau operasional"
               >
-                <span>📦</span>
                 <span>Stok Shift</span>
                 {outOfStockProducts.length > 0 && (
-                  <span className="rounded-full bg-red-600 px-1.5 py-0.5 text-[10px] font-black text-white leading-none">
+                  <span className="rounded-full bg-amber-500 px-1.5 py-0.5 text-[10px] font-black text-white leading-none">
                     {outOfStockProducts.length}
                   </span>
                 )}
+              </button>
+
+              {/* Piutang Page Button */}
+              <button
+                type="button"
+                data-testid="open-receivables-button"
+                onClick={() => {
+                  window.history.pushState({}, '', '/piutang');
+                  window.dispatchEvent(new PopStateEvent('popstate'));
+                }}
+                className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+              >
+                <span>Piutang</span>
               </button>
 
               {/* History & Active Queue Page Button */}
@@ -445,18 +457,17 @@ export const PosPage: React.FC = () => {
                   window.history.pushState({}, '', '/history');
                   window.dispatchEvent(new PopStateEvent('popstate'));
                 }}
-                className="flex items-center gap-1.5 rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
+                className="flex items-center rounded-xl border border-stone-200 bg-stone-50 px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-100 hover:text-stone-900 active:scale-95 transition-all shadow-xs"
               >
-                <span>🕒</span>
                 <span>Riwayat &amp; Antrean</span>
               </button>
 
-              <div className="text-right">
+              <div className="text-right border-l border-stone-200 pl-2.5">
                 <div className="text-xs font-bold text-stone-900">
-                  {user?.name || 'Kasir Koncoku'}
+                  {user?.username || user?.name || 'kasir'}
                 </div>
-                <div className="text-[10px] text-stone-600 font-mono">
-                  Role: {user?.role || 'CASHIER'}
+                <div className="text-[10px] text-coffee-700 font-mono font-semibold">
+                  {user?.role || 'CASHIER'}
                 </div>
               </div>
 
@@ -481,12 +492,7 @@ export const PosPage: React.FC = () => {
 
           {/* Search Bar with Debounce 50ms & Shortcut '/' */}
           <div className="mb-3">
-            <SearchBar
-              onSearchChange={setSearchQuery}
-              onSync={handleSync}
-              syncVersion={syncVersion}
-              isSyncing={isSyncing}
-            />
+            <SearchBar onSearchChange={setSearchQuery} />
           </div>
 
           {/* Horizontal Pill Tabs for 8 Categories */}
@@ -538,6 +544,7 @@ export const PosPage: React.FC = () => {
           className="flex h-full w-full lg:w-[35%] flex-col overflow-hidden"
         >
           <ActiveCartPanel
+            onOpenCustomMenu={() => setIsCustomMenuModalOpen(true)}
             onEditItem={(item) =>
               setCustomizingProduct({
                 product: item.product,

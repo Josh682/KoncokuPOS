@@ -35,24 +35,40 @@ describe('ProductCustomizeModal Visual & Form Rendering', () => {
     expect(html).toContain('COFFEE');
     expect(html).toContain('Rp 28.000');
 
-    // 1. Suhu
-    expect(html).toContain('HOT (Panas)');
-    expect(html).toContain('ICE (Dingin)');
+    // 1. Suhu (no fire/ice icons, no parenthesized text)
+    expect(html).toContain('HOT');
+    expect(html).toContain('ICE');
+    expect(html).not.toContain('🔥');
+    expect(html).not.toContain('🧊');
+    expect(html).not.toContain('(Panas)');
+    expect(html).not.toContain('(Dingin)');
 
-    // 2. Sugar Level
-    expect(html).toContain('Tanpa Gula (0%)');
-    expect(html).toContain('Sedikit (50%)');
-    expect(html).toContain('Normal (100%)');
+    // 2. Sugar Level (uniform: No, Less, Normal)
+    expect(html).toContain('2. Tingkat Gula');
+    expect(html).toContain('>No<');
+    expect(html).toContain('>Less<');
+    expect(html).toContain('>Normal<');
+    expect(html).not.toContain('Tanpa Gula');
+    expect(html).not.toContain('Sedikit');
+    expect(html).not.toContain('(Sugar Level)');
+    expect(html).not.toContain('(0%)');
+    expect(html).not.toContain('(50%)');
+    expect(html).not.toContain('(100%)');
 
-    // 3. Ice Level
-    expect(html).toContain('Tanpa Es (No Ice)');
-    expect(html).toContain('Sedikit Es (Low)');
-    expect(html).toContain('Normal Es');
+    // 3. Ice Level (uniform: No, Less, Normal)
+    expect(html).toContain('3. Tingkat Es');
+    expect(html).not.toContain('Tanpa Es');
+    expect(html).not.toContain('Sedikit Es');
+    expect(html).not.toContain('Normal Es');
+    expect(html).not.toContain('(Ice Level)');
+    expect(html).not.toContain('(No Ice)');
+    expect(html).not.toContain('(Low)');
 
-    // 4. Catatan Tambahan & Presets
-    expect(html).toContain('tambah alat makan');
-    expect(html).toContain('tanpa nasi');
+    // 4. Catatan Tambahan (no quick note preset chips, no parenthesized hint)
     expect(html).toContain('modal-notes-input');
+    expect(html).not.toContain('+ tambah alat makan');
+    expect(html).not.toContain('+ tanpa nasi');
+    expect(html).not.toContain('(Misal:');
   });
 
   it('does not render when isOpen is false', () => {

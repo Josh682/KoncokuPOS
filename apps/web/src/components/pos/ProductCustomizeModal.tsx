@@ -1,4 +1,4 @@
-import React, { useState, useEffect } from 'react';
+import React, { useState, useEffect, useCallback } from 'react';
 import {
   resolveBestProductDiscount,
   type LocalDiscount,
@@ -8,7 +8,7 @@ import {
   type IceLevel,
   type ItemCustomization,
 } from '@koncoku/shared';
-import { formatRupiah, getProductInitials } from '../../utils/format';
+import { formatRupiah, formatStockUnit, getProductInitials } from '../../utils/format';
 import { useCartStore, type CartItem } from '../../stores/cartStore';
 
 export interface ProductCustomizeModalProps {
@@ -24,15 +24,6 @@ export interface ProductCustomizeModalProps {
   ) => void;
   discountsOverride?: readonly LocalDiscount[];
 }
-
-const PRESET_QUICK_NOTES = [
-  'tambah alat makan',
-  'tanpa nasi',
-  'less sweet',
-  'extra hot',
-  'pisahkan sedotan',
-  'bawa pulang',
-];
 
 export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
   product,
@@ -93,18 +84,42 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
     }
   }, [isOpen, editingItem, product]);
 
-  // Handle Keyboard shortcuts (Esc to close, Enter to submit)
+  const handleSubmit = useCallback(
+    (e?: React.FormEvent) => {
+      if (e) e.preventDefault();
+
+      const customization: ItemCustomization = isBeverage
+        ? {
+            temperature,
+            sugar_level: sugarLevel,
+            ice_level: temperature === 'ICE' ? iceLevel : undefined,
+            notes: notes.trim() || undefined,
+          }
+        : {
+            notes: notes.trim() || undefined,
+          };
+
+      onConfirm(product, customization, notes.trim(), qty);
+      onClose();
+    },
+    [isBeverage, temperature, sugarLevel, iceLevel, notes, product, qty, onConfirm, onClose]
+  );
+
+  // Handle Keyboard shortcuts (Esc to close, Enter to submit without triggering page checkout or focused buttons)
   useEffect(() => {
     if (!isOpen) return;
 
     const handleKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
+        e.stopPropagation();
         onClose();
       } else if (e.key === 'Enter' && (e.ctrlKey || e.metaKey || document.activeElement?.tagName !== 'TEXTAREA')) {
-        // Prevent accidental submit if typing newline in textarea, allow with Ctrl/Cmd+Enter
-        if (document.activeElement?.tagName === 'INPUT' || document.activeElement?.tagName === 'BUTTON' || document.activeElement === document.body) {
+        // Prevent accidental submit if typing newline in textarea or pressing Enter on a focused button
+        const activeTag = document.activeElement?.tagName;
+        if (activeTag === 'INPUT' || document.activeElement === document.body) {
           e.preventDefault();
+          e.stopPropagation();
           handleSubmit();
         }
       }
@@ -112,43 +127,11 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
 
     window.addEventListener('keydown', handleKeyDown);
     return () => window.removeEventListener('keydown', handleKeyDown);
-  });
+  }, [isOpen, onClose, handleSubmit]);
 
   const storeDiscounts = useCartStore((s) => s.activeDiscounts);
 
   if (!isOpen) return null;
-
-  const handleSubmit = (e?: React.FormEvent) => {
-    if (e) e.preventDefault();
-
-    const customization: ItemCustomization = isBeverage
-      ? {
-          temperature,
-          sugar_level: sugarLevel,
-          ice_level: temperature === 'ICE' ? iceLevel : undefined,
-          notes: notes.trim() || undefined,
-        }
-      : {
-          notes: notes.trim() || undefined,
-        };
-
-    onConfirm(product, customization, notes.trim(), qty);
-    onClose();
-  };
-
-  const handleToggleQuickNote = (noteText: string) => {
-    if (notes.includes(noteText)) {
-      setNotes((prev) =>
-        prev
-          .split(',')
-          .map((s) => s.trim())
-          .filter((s) => s !== noteText)
-          .join(', ')
-      );
-    } else {
-      setNotes((prev) => (prev.trim() ? `${prev.trim()}, ${noteText}` : noteText));
-    }
-  };
 
   const activeDiscounts = discountsOverride ?? storeDiscounts;
   const discountResolution = resolveBestProductDiscount(
@@ -213,7 +196,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
             data-testid="customize-modal-close"
             onClick={onClose}
             className="flex h-8 w-8 items-center justify-center rounded-full text-stone-400 hover:bg-stone-200 hover:text-stone-700 transition-colors"
-            title="Tutup (Esc)"
+            title="Tutup"
           >
             ✕
           </button>
@@ -234,28 +217,26 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     type="button"
                     data-testid="btn-temp-hot"
                     onClick={() => setTemperature('HOT')}
-                    className={`flex items-center justify-center gap-2 rounded-2xl py-3 px-4 font-bold text-sm transition-all border ${
+                    className={`flex items-center justify-center rounded-2xl py-3 px-4 font-bold text-sm transition-all border ${
                       temperature === 'HOT'
                         ? 'bg-amber-50 border-amber-500 text-amber-900 shadow-xs ring-2 ring-amber-500/20'
                         : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
                     }`}
                   >
-                    <span className="text-lg">🔥</span>
-                    <span>HOT (Panas)</span>
+                    <span>HOT</span>
                   </button>
 
                   <button
                     type="button"
                     data-testid="btn-temp-ice"
                     onClick={() => setTemperature('ICE')}
-                    className={`flex items-center justify-center gap-2 rounded-2xl py-3 px-4 font-bold text-sm transition-all border ${
+                    className={`flex items-center justify-center rounded-2xl py-3 px-4 font-bold text-sm transition-all border ${
                       temperature === 'ICE'
-                        ? 'bg-blue-50 border-blue-500 text-blue-900 shadow-xs ring-2 ring-blue-500/20'
+                        ? 'bg-[#F8F4EE] border-[#5C3D28] text-[#352216] shadow-xs ring-2 ring-[#5C3D28]/20'
                         : 'bg-white border-stone-200 text-stone-600 hover:bg-stone-50'
                     }`}
                   >
-                    <span className="text-lg">🧊</span>
-                    <span>ICE (Dingin)</span>
+                    <span>ICE</span>
                   </button>
                 </div>
               </div>
@@ -264,10 +245,10 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
               <div>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider">
-                    2. Tingkat Gula (Sugar Level)
+                    2. Tingkat Gula
                   </label>
                   <span className="text-[10px] font-bold text-stone-500 uppercase">
-                    {sugarLevel === 'NO' ? 'Tanpa Gula' : sugarLevel === 'LOW' ? 'Less Sweet (50%)' : 'Normal (100%)'}
+                    {sugarLevel === 'NO' ? 'No' : sugarLevel === 'LOW' ? 'Less' : 'Normal'}
                   </span>
                 </div>
                 <div className="grid grid-cols-3 gap-2">
@@ -281,7 +262,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    Tanpa Gula (0%)
+                    No
                   </button>
                   <button
                     type="button"
@@ -293,7 +274,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    Sedikit (50%)
+                    Less
                   </button>
                   <button
                     type="button"
@@ -305,7 +286,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    Normal (100%)
+                    Normal
                   </button>
                 </div>
               </div>
@@ -314,15 +295,15 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
               <div className={temperature === 'HOT' ? 'opacity-40 pointer-events-none' : ''}>
                 <div className="flex items-center justify-between mb-1.5">
                   <label className="block text-xs font-bold text-stone-700 uppercase tracking-wider">
-                    3. Tingkat Es (Ice Level)
+                    3. Tingkat Es
                   </label>
                   {temperature === 'HOT' ? (
                     <span className="text-[10px] text-stone-400 italic font-medium">
-                      (Khusus minuman dingin)
+                      Khusus minuman dingin
                     </span>
                   ) : (
-                    <span className="text-[10px] font-bold text-blue-700 uppercase">
-                      {iceLevel === 'NO' ? 'Tanpa Es' : iceLevel === 'LOW' ? 'Sedikit Es' : 'Normal Es'}
+                    <span className="text-[10px] font-bold text-[#5C3D28] uppercase">
+                      {iceLevel === 'NO' ? 'No' : iceLevel === 'LOW' ? 'Less' : 'Normal'}
                     </span>
                   )}
                 </div>
@@ -334,11 +315,11 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     onClick={() => setIceLevel('NO')}
                     className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
                       iceLevel === 'NO' && temperature === 'ICE'
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                        ? 'bg-[#5C3D28] border-[#5C3D28] text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    Tanpa Es (No Ice)
+                    No
                   </button>
                   <button
                     type="button"
@@ -347,11 +328,11 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     onClick={() => setIceLevel('LOW')}
                     className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
                       iceLevel === 'LOW' && temperature === 'ICE'
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                        ? 'bg-[#5C3D28] border-[#5C3D28] text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    Sedikit Es (Low)
+                    Less
                   </button>
                   <button
                     type="button"
@@ -360,55 +341,30 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
                     onClick={() => setIceLevel('NORMAL')}
                     className={`rounded-xl py-2 px-3 text-xs font-bold transition-all border ${
                       iceLevel === 'NORMAL' && temperature === 'ICE'
-                        ? 'bg-blue-600 border-blue-600 text-white shadow-xs'
+                        ? 'bg-[#5C3D28] border-[#5C3D28] text-white shadow-xs'
                         : 'bg-white border-stone-200 text-stone-700 hover:bg-stone-50'
                     }`}
                   >
-                    Normal Es
+                    Normal
                   </button>
                 </div>
               </div>
             </div>
           )}
 
-          {/* 4. Catatan Tambahan (Text Input & Quick Chips) */}
+          {/* 4. Catatan Tambahan */}
           <div>
-            <div className="flex items-center justify-between mb-1.5">
+            <div className="mb-1.5">
               <label htmlFor="modal-notes-input" className="block text-xs font-bold text-stone-700 uppercase tracking-wider">
                 Catatan Tambahan
               </label>
-              <span className="text-[10px] text-stone-400 font-medium">
-                (Misal: alat makan, tanpa nasi, sedotan)
-              </span>
-            </div>
-
-            {/* Quick chips */}
-            <div className="flex flex-wrap gap-1.5 mb-2">
-              {PRESET_QUICK_NOTES.map((preset) => {
-                const isSelected = notes.includes(preset);
-                return (
-                  <button
-                    key={preset}
-                    type="button"
-                    onClick={() => handleToggleQuickNote(preset)}
-                    className={`rounded-lg px-2.5 py-1 text-[11px] font-semibold transition-all border ${
-                      isSelected
-                        ? 'bg-amber-100 border-amber-300 text-amber-900 font-bold'
-                        : 'bg-stone-100 border-stone-200 text-stone-600 hover:bg-stone-200'
-                    }`}
-                  >
-                    {isSelected ? '✓ ' : '+ '}
-                    {preset}
-                  </button>
-                );
-              })}
             </div>
 
             <input
               id="modal-notes-input"
               type="text"
               data-testid="modal-notes-input"
-              placeholder='Contoh: "tambah alat makan", "tanpa nasi", "pisahkan susu"...'
+              placeholder="Tulis catatan tambahan..."
               value={notes}
               onChange={(e) => setNotes(e.target.value)}
               className="w-full rounded-2xl border border-stone-300 p-3 text-xs font-medium text-stone-900 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
@@ -421,7 +377,7 @@ export const ProductCustomizeModal: React.FC<ProductCustomizeModalProps> = ({
               <span className="text-xs font-bold text-stone-800">Jumlah Pesanan</span>
               <div className="text-[10px] text-stone-500">
                 {product.inventory_type === 'TRACKED_STOCK'
-                  ? `Stok tersedia: ${product.stock_qty} ${product.unit}`
+                  ? `Stok tersedia: ${product.stock_qty} ${formatStockUnit(product.unit)}`
                   : 'Pesanan dibuat langsung'}
               </div>
             </div>

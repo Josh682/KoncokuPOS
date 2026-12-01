@@ -1,4 +1,4 @@
-import type { LocalProduct } from '@koncoku/shared';
+import type { LocalProduct, PublicReceiptData } from '@koncoku/shared';
 
 /**
  * Formatting & Display Helpers for Koncoku POS UI
@@ -6,6 +6,26 @@ import type { LocalProduct } from '@koncoku/shared';
 
 export function formatRupiah(amount: number): string {
   return 'Rp ' + Math.round(amount).toLocaleString('id-ID');
+}
+
+export function formatStockUnit(unit: string): string {
+  const normalized = unit.trim().toLowerCase();
+  if (normalized === 'gram' || normalized === 'grams' || normalized === 'gr') {
+    return 'g';
+  }
+  if (normalized === 'kilogram' || normalized === 'kilograms' || normalized === 'kilo') {
+    return 'kg';
+  }
+  if (normalized === 'miligram' || normalized === 'milligram' || normalized === 'milligrams') {
+    return 'mg';
+  }
+  if (normalized === 'liter' || normalized === 'liters' || normalized === 'litre') {
+    return 'L';
+  }
+  if (normalized === 'mililiter' || normalized === 'milliliter' || normalized === 'milliliters') {
+    return 'ml';
+  }
+  return unit;
 }
 
 export function isProductOutOfStock(
@@ -74,4 +94,41 @@ export function formatWibTimestamp(ms: number): string {
     hour: '2-digit',
     minute: '2-digit',
   });
+}
+
+export interface ReceiptDiscountSummary {
+  initialSubtotal: number;
+  totalDiscount: number;
+  hasDiscount: boolean;
+}
+
+/**
+ * Resolves true pre-discount gross subtotal and combined item + cart savings
+ * cleanly across online, offline, and legacy historical receipts.
+ */
+export function resolveReceiptDiscountSummary(receipt: PublicReceiptData): ReceiptDiscountSummary {
+  const derivedGrossSubtotal = receipt.items.reduce((sum, item) => {
+    const unitBase = item.base_price_snapshot ?? item.sell_price_snapshot;
+    return sum + Math.round(unitBase * item.qty);
+  }, 0);
+  const derivedItemDiscount = receipt.items.reduce(
+    (sum, item) => sum + Math.round(item.discount_amount_snapshot ?? 0),
+    0
+  );
+
+  if (derivedGrossSubtotal > 0) {
+    const totalDiscount = Math.max(0, derivedGrossSubtotal - receipt.total_amount);
+    return {
+      initialSubtotal: derivedGrossSubtotal,
+      totalDiscount,
+      hasDiscount: totalDiscount > 0,
+    };
+  }
+
+  const storedDiscount = (receipt.discount_amount ?? 0) + derivedItemDiscount;
+  return {
+    initialSubtotal: receipt.subtotal_before_discount ?? receipt.total_amount + storedDiscount,
+    totalDiscount: storedDiscount,
+    hasDiscount: storedDiscount > 0,
+  };
 }

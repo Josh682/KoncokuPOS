@@ -34,7 +34,7 @@ export const CategoryTabs: React.FC<CategoryTabsProps> = ({
             onClick={() => onSelectCategory(cat)}
             className={`whitespace-nowrap rounded-full px-4 py-1.5 text-xs font-medium transition-all ${
               isActive
-                ? 'bg-stone-900 text-white shadow-sm ring-1 ring-stone-900'
+                ? 'bg-[#0d4715] text-white shadow-sm ring-1 ring-[#0d4715]'
                 : 'bg-white text-stone-600 hover:bg-stone-100 hover:text-stone-900 border border-stone-200'
             }`}
           >

@@ -94,11 +94,23 @@ describe('Stage 3 — POS Components Visual Rules & Badges', () => {
       expect(html).toContain('opacity-50 cursor-not-allowed');
     });
 
-    it('renders neutral/blue "Stok: 5 pcs" badge for TRACKED_STOCK with stock_qty > 3', () => {
+    it('renders coffee-toned "Stok: 5 pcs" badge for TRACKED_STOCK with stock_qty > 3', () => {
       const html = renderToStaticMarkup(<ProductCard product={trackedProductAdequateStock} />);
       expect(html).toContain('Stok: 5 pcs');
-      expect(html).toContain('bg-blue-100');
+      expect(html).toContain('bg-coffee-100');
       expect(html).not.toContain('opacity-50 cursor-not-allowed');
+    });
+
+    it('abbreviates weight stock units in ProductCard (gram -> g, kilogram -> kg)', () => {
+      const htmlGram = renderToStaticMarkup(
+        <ProductCard product={{ ...trackedProductAdequateStock, stock_qty: 500, unit: 'gram' }} />
+      );
+      expect(htmlGram).toContain('Stok: 500 g');
+
+      const htmlKg = renderToStaticMarkup(
+        <ProductCard product={{ ...trackedProductAdequateStock, stock_qty: 4, unit: 'kilogram' }} />
+      );
+      expect(htmlKg).toContain('Stok: 4 kg');
     });
 
     it('renders yellow amber "Sisa 2" badge for TRACKED_STOCK with 1 <= stock_qty <= 3', () => {
@@ -133,9 +145,11 @@ describe('Stage 3 — POS Components Visual Rules & Badges', () => {
         'TOOLS',
       ]);
 
-      // Checks Indonesian display labels
+      // Checks Indonesian display labels & #0d4715 active filter highlight
       expect(html).toContain('Semua');
       expect(html).toContain('Kopi');
+      expect(html).toContain('bg-[#0d4715]');
+      expect(html).not.toContain('bg-stone-900');
       expect(html).toContain('Non-Kopi');
       expect(html).toContain('Manual Brew');
       expect(html).toContain('Snack');

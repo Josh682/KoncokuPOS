@@ -10,7 +10,12 @@ import {
   type TransactionListItem,
 } from '@koncoku/shared';
 import { DigitalReceiptQr } from '../src/components/common/DigitalReceiptQr';
-import { generateQrMatrix } from '../src/utils/qrCode';
+import {
+  encodeQrVersionInfo,
+  generateQrMatrix,
+  MAX_QR_UTF8_BYTES,
+} from '../src/utils/qrCode';
+import { computeRemainingSeconds, resolveVoidApprovalToken } from '../src/utils/async';
 import { PublicReceiptPage } from '../src/pages/PublicReceiptPage';
 import { OwnerVoidApprovePage } from '../src/pages/OwnerVoidApprovePage';
 import { RequestVoidModal } from '../src/components/pos/RequestVoidModal';
@@ -159,6 +164,41 @@ describe('Stage 4 — Void Flow & WhatsApp Digital Receipt Integration Tests', (
       expect(html).toContain('height="140"');
       expect(html).toContain('data-testid="digital-receipt-qr"');
     });
+
+    it('dynamically scales QR versions v6-v10 with Golay BCH version info and rejects >213 byte payloads safely', () => {
+      expect(encodeQrVersionInfo(7)).toBe(0x07c94);
+      expect(encodeQrVersionInfo(10)).toBe(0x0a4d3);
+
+      // Version 6 (41x41): 95 bytes exceeds old 83-byte v5 limit cleanly
+      const v6Matrix = generateQrMatrix('https://pos.koncoku-roastery.workers.dev/r/' + 'x'.repeat(50));
+      expect(v6Matrix.length).toBe(41);
+
+      // Version 7 (45x45): 120 bytes includes 18-bit BCH version info at bottom-left/top-right
+      const v7Matrix = generateQrMatrix('https://pos.koncoku-roastery.workers.dev/r/' + 'y'.repeat(75));
+      expect(v7Matrix.length).toBe(45);
+      const v7Bits = encodeQrVersionInfo(7);
+      for (let i = 0; i < 18; i++) {
+        const expectedBit = ((v7Bits >>> i) & 1) === 1;
+        const r = Math.floor(i / 3);
+        const c = 45 - 11 + (i % 3);
+        expect(v7Matrix[r]![c]).toBe(expectedBit);
+        expect(v7Matrix[c]![r]).toBe(expectedBit);
+      }
+
+      // Version 9 (53x53): two-group RS blocks (165 bytes)
+      const v9Matrix = generateQrMatrix('https://pos.koncoku.id/r/' + 'z'.repeat(140));
+      expect(v9Matrix.length).toBe(53);
+
+      // Version 10 (57x57): 16-bit byte length indicator (200 bytes)
+      const v10Matrix = generateQrMatrix('https://pos.koncoku.id/r/' + 'w'.repeat(175));
+      expect(v10Matrix.length).toBe(57);
+
+      // Overflow throws instead of emitting truncated QR; DigitalReceiptQr shows fallback
+      const tooLongUrl = 'https://pos.koncoku.id/r/' + 'a'.repeat(MAX_QR_UTF8_BYTES);
+      expect(() => generateQrMatrix(tooLongUrl)).toThrow(/exceeds max supported capacity/i);
+      const fallbackHtml = renderToStaticMarkup(<DigitalReceiptQr url={tooLongUrl} />);
+      expect(fallbackHtml).toContain('data-testid="digital-receipt-qr-fallback"');
+    });
   });
 
   describe('3. Halaman Publik Struk Digital (/r/:invoice)', () => {
@@ -168,7 +208,8 @@ describe('Stage 4 — Void Flow & WhatsApp Digital Receipt Integration Tests', (
       );
 
       // Verify Branding & Metadata
-      expect(html).toContain('KONCOKU CAFE &amp; ROASTERY');
+      expect(html).toContain('Toko Kopi Koncoku');
+      expect(html).not.toContain('KONCOKU CAFE &amp; ROASTERY');
       expect(html).toContain('KCK-261109-0001');
       expect(html).toContain('LUNAS');
       expect(html).toContain('Kopi Susu Konco');
@@ -226,6 +267,27 @@ describe('Stage 4 — Void Flow & WhatsApp Digital Receipt Integration Tests', (
       expect(html).toContain('data-testid="void-expired-banner"');
       expect(html).toContain('Tautan Persetujuan Kedaluwarsa');
       expect(html).not.toContain('SETUJUI PEMBATALAN SEKARANG');
+    });
+
+    it('resolves query token synchronously on first render without flashing invalid-token error', () => {
+      expect(computeRemainingSeconds(10_500, 10_000)).toBe(0);
+      expect(computeRemainingSeconds(70_900, 10_000)).toBe(60);
+      expect(computeRemainingSeconds(5_000, 10_000)).toBe(0);
+
+      vi.stubGlobal('window', {
+        location: { search: '?token=tok-query-abc123' },
+      });
+      try {
+        expect(resolveVoidApprovalToken()).toBe('tok-query-abc123');
+        expect(resolveVoidApprovalToken('tok-prop')).toBe('tok-prop');
+
+        const html = renderToStaticMarkup(<OwnerVoidApprovePage />);
+        expect(html).toContain('data-testid="void-approve-loading"');
+        expect(html).not.toContain('data-testid="void-approve-error"');
+        expect(html).not.toContain('Token persetujuan tidak ditemukan');
+      } finally {
+        vi.unstubAllGlobals();
+      }
     });
   });
 

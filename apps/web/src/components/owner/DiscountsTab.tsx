@@ -1,4 +1,4 @@
-import React, { useId, useMemo, useState } from 'react';
+import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   AdminDiscountSchema,
   type DiscountEntity,
@@ -70,7 +70,6 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
   const nameInputId = useId();
   const productSelectId = useId();
   const valueInputId = useId();
-  const valueHintId = useId();
   const startInputId = useId();
   const endInputId = useId();
   const activeCheckId = useId();
@@ -104,6 +103,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError(null);
 
     const parsedValue = Number.parseInt(discountValueRaw.replace(/\D/g, ''), 10);
@@ -157,8 +157,8 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
       className="m-auto w-[calc(100%-2rem)] max-w-lg rounded-3xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-sm open:flex open:flex-col max-h-[90dvh] overflow-hidden"
     >
       <div className="flex max-h-[90dvh] flex-col overflow-hidden">
-        <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-6 py-4">
-          <h2 id={titleId} className="text-base font-black text-stone-900">
+        <div className="flex items-center justify-between border-b border-[#0a3810] bg-[#0d4715] px-6 py-4 text-white">
+          <h2 id={titleId} className="text-base font-black text-white">
             {editingDiscount ? 'Edit Aturan Diskon / Promosi' : 'Tambah Diskon / Promosi Baru'}
           </h2>
           <button
@@ -166,7 +166,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
             onClick={requestClose}
             disabled={isSubmitting}
             aria-label="Tutup modal diskon"
-            className="rounded-xl border border-stone-200 bg-white px-2.5 py-1 text-xs font-bold text-stone-600 hover:bg-stone-100"
+            className="rounded-xl border border-white/25 bg-white/10 px-2.5 py-1 text-xs font-bold text-white hover:bg-white/20"
           >
             ✕
           </button>
@@ -205,7 +205,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                   onChange={() => setScope('PRODUCT')}
                   className="accent-amber-600"
                 />
-                <span>Per Menu (Harga Coret)</span>
+                <span>Per Menu</span>
               </label>
               <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 p-2.5 font-bold text-stone-800 has-[:checked]:border-amber-600 has-[:checked]:bg-amber-50">
                 <input
@@ -216,7 +216,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                   onChange={() => setScope('CART')}
                   className="accent-amber-600"
                 />
-                <span>Per Keranjang (Checkout)</span>
+                <span>Per Keranjang</span>
               </label>
             </div>
           </fieldset>
@@ -260,7 +260,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                     onChange={() => setDiscountType('PERCENTAGE')}
                     className="accent-amber-600"
                   />
-                  <span>Persen (%)</span>
+                  <span>Persen</span>
                 </label>
                 <label className="flex cursor-pointer items-center gap-2 rounded-xl border border-stone-200 bg-stone-50 p-2.5 font-bold has-[:checked]:border-amber-600 has-[:checked]:bg-amber-50">
                   <input
@@ -271,14 +271,14 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                     onChange={() => setDiscountType('FIXED')}
                     className="accent-amber-600"
                   />
-                  <span>Rupiah (Rp)</span>
+                  <span>Rupiah</span>
                 </label>
               </div>
             </fieldset>
 
             <div>
               <label htmlFor={valueInputId} className="block font-bold text-stone-700 uppercase">
-                {discountType === 'PERCENTAGE' ? 'Besar Persen (1–100) *' : 'Nominal Potongan (Rp) *'}
+                {discountType === 'PERCENTAGE' ? 'Besar Persen *' : 'Nominal Potongan *'}
               </label>
               <input
                 id={valueInputId}
@@ -286,7 +286,6 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                 type="text"
                 inputMode="numeric"
                 required
-                aria-describedby={valueHintId}
                 value={discountValueRaw}
                 onChange={(e) => {
                   setDiscountValueRaw(e.target.value.replace(/\D/g, ''));
@@ -294,18 +293,13 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                 }}
                 className="mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 font-mono font-bold text-stone-900"
               />
-              <span id={valueHintId} className="mt-0.5 block text-[11px] text-stone-500">
-                {discountType === 'PERCENTAGE'
-                  ? 'Bilangan bulat antara 1% hingga 100%.'
-                  : 'Bilangan bulat Rupiah minimal Rp 1.'}
-              </span>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
             <div>
               <label htmlFor={startInputId} className="block font-bold text-stone-700 uppercase">
-                Mulai Berlaku (WIB) *
+                Mulai Berlaku *
               </label>
               <input
                 id={startInputId}
@@ -314,13 +308,13 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                 required
                 value={startStr}
                 onChange={(e) => setStartStr(e.target.value)}
-                className="mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 font-mono text-stone-900"
+                className="mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 font-sans font-medium text-stone-900"
               />
             </div>
 
             <div>
               <label htmlFor={endInputId} className="block font-bold text-stone-700 uppercase">
-                Berakhir Pada (WIB) *
+                Berakhir Pada *
               </label>
               <input
                 id={endInputId}
@@ -329,7 +323,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
                 required
                 value={endStr}
                 onChange={(e) => setEndStr(e.target.value)}
-                className="mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 font-mono text-stone-900"
+                className="mt-1 block w-full rounded-xl border border-stone-300 px-3 py-2 font-sans font-medium text-stone-900"
               />
             </div>
           </div>
@@ -343,7 +337,7 @@ export const DiscountModal: React.FC<DiscountModalProps> = ({
               className="h-4 w-4 rounded accent-amber-600"
             />
             <label htmlFor={activeCheckId} className="font-bold text-stone-800 cursor-pointer">
-              Aktifkan promo ini sekarang (sesuai periode di atas)
+              Aktifkan promo ini sekarang
             </label>
           </div>
 
@@ -393,6 +387,15 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
   const [editingDiscount, setEditingDiscount] = useState<DiscountEntity | null>(null);
   const [statusNotice, setStatusNotice] = useState<string | null>(null);
   const [actionError, setActionError] = useState<string | null>(null);
+  const [busyDiscountIds, setBusyDiscountIds] = useState<Record<string, boolean>>({});
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   const productNameById = useMemo(() => {
     const map = new Map<string, ProductEntity>();
@@ -413,25 +416,40 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
   };
 
   const handleToggleActive = async (discount: DiscountEntity) => {
+    if (busyDiscountIds[discount.id]) return;
+    setBusyDiscountIds((prev) => ({ ...prev, [discount.id]: true }));
     setActionError(null);
     setStatusNotice(null);
     try {
       const next = discount.is_active === 1 ? 0 : 1;
       await repository.updateDiscount(discount.id, { is_active: next });
+      if (!isMountedRef.current) return;
       setStatusNotice(
         `Promo "${discount.name}" ${next === 1 ? 'diaktifkan' : 'dinonaktifkan'}.`
       );
       await onRefresh();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setActionError(err instanceof Error ? err.message : 'Gagal mengubah status promo');
+    } finally {
+      if (isMountedRef.current) {
+        setBusyDiscountIds((prev) => {
+          const nextState = { ...prev };
+          delete nextState[discount.id];
+          return nextState;
+        });
+      }
     }
   };
 
   const handleDelete = async (discount: DiscountEntity) => {
+    if (busyDiscountIds[discount.id]) return;
+    setBusyDiscountIds((prev) => ({ ...prev, [discount.id]: true }));
     setActionError(null);
     setStatusNotice(null);
     try {
       const res = await repository.deleteDiscount(discount.id);
+      if (!isMountedRef.current) return;
       setStatusNotice(
         res.mode === 'SOFT_DEACTIVATED'
           ? `Promo "${discount.name}" dinonaktifkan karena sudah tercatat di transaksi.`
@@ -439,7 +457,16 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
       );
       await onRefresh();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setActionError(err instanceof Error ? err.message : 'Gagal menghapus promo');
+    } finally {
+      if (isMountedRef.current) {
+        setBusyDiscountIds((prev) => {
+          const nextState = { ...prev };
+          delete nextState[discount.id];
+          return nextState;
+        });
+      }
     }
   };
 
@@ -537,8 +564,8 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
                         <span
                           className={`inline-block rounded-full px-2 py-0.5 text-[10px] font-bold ${
                             d.scope === 'PRODUCT'
-                              ? 'bg-blue-50 text-blue-700 border border-blue-200'
-                              : 'bg-purple-50 text-purple-700 border border-purple-200'
+                              ? 'bg-coffee-50 text-coffee-800 border border-coffee-200'
+                              : 'bg-amber-50 text-amber-800 border border-amber-200'
                           }`}
                         >
                           {d.scope === 'PRODUCT' ? 'PER MENU' : 'PER KERANJANG'}
@@ -569,22 +596,29 @@ export const DiscountsTab: React.FC<DiscountsTabProps> = ({
                         <div className="flex items-center justify-center gap-1.5">
                           <button
                             type="button"
+                            disabled={Boolean(busyDiscountIds[d.id])}
                             onClick={() => void handleToggleActive(d)}
-                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
                           >
-                            {d.is_active === 1 ? 'Nonaktifkan' : 'Aktifkan'}
+                            {busyDiscountIds[d.id]
+                              ? '...'
+                              : d.is_active === 1
+                                ? 'Nonaktifkan'
+                                : 'Aktifkan'}
                           </button>
                           <button
                             type="button"
+                            disabled={Boolean(busyDiscountIds[d.id])}
                             onClick={() => handleOpenEdit(d)}
-                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50"
+                            className="rounded-lg border border-stone-200 bg-white px-2.5 py-1 text-[11px] font-bold text-stone-700 hover:bg-stone-50 disabled:opacity-50"
                           >
                             Edit
                           </button>
                           <button
                             type="button"
+                            disabled={Boolean(busyDiscountIds[d.id])}
                             onClick={() => void handleDelete(d)}
-                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100"
+                            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-[11px] font-bold text-rose-700 hover:bg-rose-100 disabled:opacity-50"
                           >
                             Hapus
                           </button>

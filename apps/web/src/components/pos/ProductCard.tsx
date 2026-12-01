@@ -4,7 +4,12 @@ import {
   type LocalDiscount,
   type LocalProduct,
 } from '@koncoku/shared';
-import { formatRupiah, getProductInitials, isProductOutOfStock } from '../../utils/format';
+import {
+  formatRupiah,
+  formatStockUnit,
+  getProductInitials,
+  isProductOutOfStock,
+} from '../../utils/format';
 import { useCartStore } from '../../stores/cartStore';
 
 interface ProductCardProps {
@@ -63,8 +68,8 @@ export const ProductCard: React.FC<ProductCardProps> = ({
     badgeText = `Sisa ${product.stock_qty}`;
     badgeColorClass = 'bg-amber-100 text-amber-800 border-amber-300 font-semibold';
   } else {
-    badgeText = `Stok: ${product.stock_qty} ${product.unit}`;
-    badgeColorClass = 'bg-blue-100 text-blue-800 border-blue-200';
+    badgeText = `Stok: ${product.stock_qty} ${formatStockUnit(product.unit)}`;
+    badgeColorClass = 'bg-coffee-100 text-coffee-800 border-coffee-300';
   }
 
   const handleClick = () => {
@@ -119,7 +124,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
         {hasDiscount && promoBadgeText && (
           <span
             data-testid={`discount-badge-${product.id}`}
-            className="absolute top-1.5 left-1.5 rounded-md bg-rose-600 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow"
+            className="absolute top-1.5 left-1.5 rounded-md bg-amber-500 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow"
           >
             PROMO {promoBadgeText}
           </span>
@@ -153,7 +158,7 @@ export const ProductCard: React.FC<ProductCardProps> = ({
               </span>
               <span
                 data-testid={`discounted-price-${product.id}`}
-                className="text-sm font-extrabold text-rose-700 tabular-nums"
+                className="text-sm font-extrabold text-amber-700 tabular-nums"
               >
                 {formatRupiah(discountResolution.effectiveSellPrice)}
               </span>

@@ -1,10 +1,13 @@
 import React, { useId, useMemo, useState } from 'react';
 import {
   ANALYTICS_PERIODS,
+  EXPENSE_CATEGORIES,
   PRODUCT_CATEGORIES,
   type AdminAnalyticsResponse,
   type AnalyticsFilterQuery,
   type AnalyticsPeriod,
+  type ExpenseCategory,
+  type PaymentMethod,
   type ProductCategory,
   type ProductEntity,
 } from '@koncoku/shared';
@@ -17,51 +20,129 @@ export interface AnalyticsChartsPanelProps {
   isLoading: boolean;
   error: string | null;
   onChangeFilters: (next: AnalyticsFilterQuery) => void;
+  paymentMethod?: PaymentMethod | 'ALL';
+  onClearPaymentMethod?: () => void;
+  dateRangeLabel?: string;
 }
 
 const PERIOD_LABELS: Record<AnalyticsPeriod, { label: string; xHint: string }> = {
-  WEEKLY: { label: 'Mingguan', xHint: '1 titik = 1 hari (7 hari)' },
-  MONTHLY: { label: 'Bulanan', xHint: '1 titik = 1 minggu (4 minggu)' },
-  YEARLY: { label: 'Tahunan', xHint: '1 titik = 1 bulan (12 bulan)' },
+  WEEKLY: { label: 'Mingguan', xHint: '1 titik = 1 hari' },
+  MONTHLY: { label: 'Bulanan', xHint: '1 titik = 1 minggu' },
+  YEARLY: { label: 'Tahunan', xHint: '1 titik = 1 bulan' },
 };
 
+const TOP_SLICE_LIMIT = 5;
+const OTHERS_SLICE_COLOR = '#a8a29e'; // stone-400
+
+// 5 high-contrast colors aligned to Toko Kopi Koncoku palette (#0d4715, #ed7a32, coffee brown, black)
 const PIE_PALETTE = [
-  '#d97706', // amber-600
-  '#059669', // emerald-600
-  '#2563eb', // blue-600
-  '#e11d48', // rose-600
-  '#7c3aed', // violet-600
-  '#0891b2', // cyan-600
-  '#ea580c', // orange-600
-  '#0d9488', // teal-600
-  '#4f46e5', // indigo-600
-  '#65a30d', // lime-600
+  '#0d4715', // forest green
+  '#ed7a32', // accent orange
+  '#5c3d28', // coffee brown
+  '#141414', // black
+  '#a9886d', // warm latte brown
 ] as const;
 
 const EXPENSE_PIE_PALETTE = [
-  '#e11d48', // rose-600
-  '#ea580c', // orange-600
-  '#d97706', // amber-600
-  '#9333ea', // purple-600
-  '#0891b2', // cyan-600
-  '#be123c', // rose-700
-  '#c2410c', // orange-700
-  '#4f46e5', // indigo-600
+  '#ed7a32', // accent orange
+  '#5c3d28', // coffee brown
+  '#141414', // black
+  '#0d4715', // forest green
+  '#a9886d', // warm latte brown
 ] as const;
 
 const EXPENSE_CATEGORY_LABELS: Record<string, string> = {
-  OPERATIONAL: 'Operasional',
-  SUPPLIES: 'Bahan & Supplies',
-  OTHER: 'Lainnya',
+  OPERATIONAL: 'Operasional Toko',
+  SUPPLIES: 'Bahan Baku & Stok',
+  OTHER: 'Keperluan Lainnya',
 };
+
+const NICE_IDR_STEPS = [
+  1_000,
+  2_000,
+  2_500,
+  5_000,
+  10_000,
+  20_000,
+  25_000,
+  50_000,
+  100_000,
+  200_000,
+  250_000,
+  500_000,
+  1_000_000,
+  2_000_000,
+  2_500_000,
+  5_000_000,
+  10_000_000,
+  20_000_000,
+  25_000_000,
+  50_000_000,
+  100_000_000,
+  250_000_000,
+  500_000_000,
+  1_000_000_000,
+] as const;
+
+export function formatCompactIdr(value: number): string {
+  const abs = Math.abs(value);
+  const sign = value < 0 ? '-' : '';
+  if (abs === 0) return 'Rp 0';
+  if (abs >= 1_000_000_000) {
+    const num = (abs / 1_000_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
+    return `${sign}Rp ${num} M`;
+  }
+  if (abs >= 1_000_000) {
+    const num = (abs / 1_000_000).toFixed(1).replace(/\.0$/, '').replace('.', ',');
+    return `${sign}Rp ${num} jt`;
+  }
+  if (abs >= 1_000) {
+    return `${sign}Rp ${Math.round(abs / 1_000)} rb`;
+  }
+  return `${sign}Rp ${Math.round(abs)}`;
+}
+
+export function computeNiceAxisScale(rawMin: number, rawMax: number): {
+  minY: number;
+  maxY: number;
+  tickValues: number[];
+} {
+  const effectiveMin = Math.min(0, rawMin);
+  const effectiveMax = Math.max(10_000, rawMax);
+
+  let chosenStep: number = NICE_IDR_STEPS[NICE_IDR_STEPS.length - 1]!;
+  for (const step of NICE_IDR_STEPS) {
+    const minTick = Math.floor(effectiveMin / step);
+    const maxTick = Math.ceil(effectiveMax / step);
+    if (maxTick - minTick <= 5) {
+      chosenStep = step;
+      break;
+    }
+  }
+
+  const minIdx = Math.floor(effectiveMin / chosenStep);
+  const maxIdx = Math.ceil(effectiveMax / chosenStep);
+  const tickValues: number[] = [];
+  for (let idx = maxIdx; idx >= minIdx; idx -= 1) {
+    tickValues.push(idx * chosenStep);
+  }
+
+  return {
+    minY: minIdx * chosenStep,
+    maxY: maxIdx * chosenStep,
+    tickValues,
+  };
+}
 
 interface DonutPieItem {
   key: string;
+  productId?: string | null;
   label: string;
   meta: string;
   amount: number;
   countText: string;
   percentage: number;
+  isOthers?: boolean;
 }
 
 interface DonutPieCardProps {
@@ -77,21 +158,7 @@ interface DonutPieCardProps {
   badgeClassName?: string;
   activeRingClassName?: string;
   className?: string;
-}
-
-function formatCompactIdr(value: number): string {
-  const abs = Math.abs(value);
-  const sign = value < 0 ? '-' : '';
-  if (abs >= 1_000_000_000) {
-    return `${sign}Rp ${(abs / 1_000_000_000).toFixed(1).replace('.', ',')} M`;
-  }
-  if (abs >= 1_000_000) {
-    return `${sign}Rp ${(abs / 1_000_000).toFixed(1).replace('.', ',')} jt`;
-  }
-  if (abs >= 1_000) {
-    return `${sign}Rp ${Math.round(abs / 1_000)} rb`;
-  }
-  return `${sign}Rp ${Math.round(abs)}`;
+  filterBar?: React.ReactNode;
 }
 
 function buildArcSectorPath(
@@ -135,14 +202,40 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
   badgeClassName = 'bg-amber-100 text-amber-900',
   activeRingClassName = 'ring-amber-400',
   className = 'lg:col-span-6',
+  filterBar,
 }) => {
-  const [hoveredIdx, setHoveredIdx] = useState<number | null>(null);
+  const [selectedKey, setSelectedKey] = useState<string | null>(null);
+  const [showAllItems, setShowAllItems] = useState(false);
 
   const pieData = useMemo(() => {
     const totalAmount = items.reduce((acc, s) => acc + s.amount, 0);
-    let angleCursor = 0;
 
-    const computed = items.map((item, idx) => {
+    const chartSourceItems: DonutPieItem[] =
+      items.length <= TOP_SLICE_LIMIT
+        ? items
+        : (() => {
+            const top = items.slice(0, TOP_SLICE_LIMIT);
+            const rest = items.slice(TOP_SLICE_LIMIT);
+            const restAmount = rest.reduce((acc, s) => acc + s.amount, 0);
+            const restPct =
+              totalAmount > 0 ? Math.round((restAmount / totalAmount) * 1000) / 10 : 0;
+
+            return [
+              ...top,
+              {
+                key: '__OTHERS__',
+                label: 'Lainnya',
+                meta: `${rest.length} item volume kecil digabungkan`,
+                amount: restAmount,
+                countText: `${rest.length} item`,
+                percentage: restPct,
+                isOthers: true,
+              },
+            ];
+          })();
+
+    let angleCursor = 0;
+    const computed = chartSourceItems.map((item, idx) => {
       const share = totalAmount > 0 ? item.amount / totalAmount : 0;
       const sweep = share * 360;
       const startDeg = angleCursor;
@@ -150,19 +243,48 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
       angleCursor = endDeg;
       return {
         item,
-        color: palette[idx % palette.length]!,
+        color: item.isOthers ? OTHERS_SLICE_COLOR : palette[idx % palette.length]!,
         startDeg,
         endDeg,
       };
     });
 
-    return { computed, totalAmount };
+    const colorByKey = new Map<string, string>(
+      computed.map((entry) => [entry.item.key, entry.color])
+    );
+
+    return { computed, totalAmount, colorByKey, hasOverflow: items.length > TOP_SLICE_LIMIT };
   }, [items, palette]);
 
-  const activeSlice =
-    hoveredIdx !== null && pieData.computed[hoveredIdx]
-      ? pieData.computed[hoveredIdx]
-      : pieData.computed[0] ?? null;
+  const activeSlice = useMemo(() => {
+    if (selectedKey) {
+      const fromSlices = pieData.computed.find((s) => s.item.key === selectedKey);
+      if (fromSlices) return fromSlices;
+      const fromAll = items.find((i) => i.key === selectedKey);
+      if (fromAll) {
+        return {
+          item: fromAll,
+          color: pieData.colorByKey.get(fromAll.key) ?? OTHERS_SLICE_COLOR,
+          startDeg: 0,
+          endDeg: 0,
+        };
+      }
+    }
+    return pieData.computed[0] ?? null;
+  }, [selectedKey, pieData, items]);
+
+  const listRows = useMemo(() => {
+    if (showAllItems) {
+      return items.map((item) => ({
+        item,
+        color: pieData.colorByKey.get(item.key) ?? OTHERS_SLICE_COLOR,
+      }));
+    }
+    return pieData.computed.map((entry) => ({
+      item: entry.item,
+      color: entry.color,
+    }));
+  }, [showAllItems, items, pieData]);
 
   return (
     <div
@@ -179,14 +301,21 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
         )}
       </div>
 
+      {filterBar && <div className="mt-3">{filterBar}</div>}
+
       {pieData.computed.length === 0 ? (
-        <div className="flex h-64 items-center justify-center text-center text-xs text-stone-500">
+        <div className="flex h-56 items-center justify-center text-center text-xs text-stone-500">
           {emptyMessage}
         </div>
       ) : (
         <div className="mt-3 space-y-4">
           <div className="flex flex-col sm:flex-row items-center gap-4">
-            <svg role="img" aria-label={ariaLabel} viewBox="0 0 220 220" className="h-48 w-48 shrink-0">
+            <svg
+              role="img"
+              aria-label={ariaLabel}
+              viewBox="0 0 220 220"
+              className="h-44 w-44 shrink-0"
+            >
               {pieData.computed.length === 1 ? (
                 <circle
                   cx={110}
@@ -197,7 +326,7 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
                   strokeWidth={36}
                 />
               ) : (
-                pieData.computed.map(({ item, color, startDeg, endDeg }, idx) => {
+                pieData.computed.map(({ item, color, startDeg, endDeg }) => {
                   const isActive = activeSlice?.item.key === item.key;
                   return (
                     <path
@@ -207,8 +336,8 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
                       stroke="#ffffff"
                       strokeWidth={1.5}
                       className="cursor-pointer transition-all"
-                      onMouseEnter={() => setHoveredIdx(idx)}
-                      onClick={() => setHoveredIdx(idx)}
+                      onMouseEnter={() => setSelectedKey(item.key)}
+                      onClick={() => setSelectedKey(item.key)}
                     >
                       <title>
                         {item.label}: {formatRupiah(item.amount)} ({item.percentage}%)
@@ -231,7 +360,7 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
             </svg>
 
             {activeSlice && (
-              <div className="flex-1 w-full rounded-2xl border border-stone-200 bg-white p-3 text-xs">
+              <div className="flex-1 w-full rounded-2xl border border-stone-200 bg-white p-3.5 text-xs">
                 <div className="flex items-center gap-2">
                   <span
                     className="h-3 w-3 rounded-full shrink-0"
@@ -244,12 +373,12 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
                 <div className="mt-1 font-mono text-[11px] text-stone-500">
                   {activeSlice.item.meta}
                 </div>
-                <div className="mt-2 flex items-baseline justify-between">
-                  <span className="font-mono text-sm font-black text-stone-900">
+                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                  <span className="font-mono text-sm font-black text-stone-900 tabular-nums">
                     {formatRupiah(activeSlice.item.amount)}
                   </span>
                   <span
-                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold ${badgeClassName}`}
+                    className={`rounded-full px-2 py-0.5 font-mono text-[11px] font-bold tabular-nums ${badgeClassName}`}
                   >
                     {activeSlice.item.percentage}%
                   </span>
@@ -258,32 +387,57 @@ const DonutPieCard: React.FC<DonutPieCardProps> = ({
             )}
           </div>
 
-          <ul className="max-h-40 space-y-1.5 overflow-y-auto pr-1 text-xs">
-            {pieData.computed.map(({ item, color }, idx) => (
-              <li key={item.key}>
-                <button
-                  type="button"
-                  onClick={() => setHoveredIdx(idx)}
-                  className={`flex w-full items-center justify-between rounded-xl px-2.5 py-1.5 text-left transition-colors ${
-                    activeSlice?.item.key === item.key
-                      ? `bg-white ring-1 ${activeRingClassName} shadow-2xs`
-                      : 'hover:bg-white/70'
-                  }`}
-                >
-                  <span className="flex items-center gap-2 min-w-0">
-                    <span
-                      className="h-2.5 w-2.5 rounded-full shrink-0"
-                      style={{ backgroundColor: color }}
-                    />
-                    <span className="truncate font-semibold text-stone-800">{item.label}</span>
-                  </span>
-                  <span className="shrink-0 pl-2 font-mono text-[11px] font-bold text-stone-700">
-                    {item.countText} • {item.percentage}%
-                  </span>
-                </button>
-              </li>
-            ))}
+          <ul className="max-h-56 space-y-1.5 overflow-y-auto pr-1 text-xs">
+            {listRows.map(({ item, color }) => {
+              const isSelected = activeSlice?.item.key === item.key;
+              return (
+                <li key={item.key}>
+                  <button
+                    type="button"
+                    onClick={() => setSelectedKey(item.key)}
+                    className={`w-full rounded-xl px-2.5 py-1.5 text-left transition-colors ${
+                      isSelected
+                        ? `bg-white ring-1 ${activeRingClassName} shadow-2xs`
+                        : 'hover:bg-white/70'
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="flex items-center gap-2 min-w-0">
+                        <span
+                          className="h-2.5 w-2.5 rounded-full shrink-0"
+                          style={{ backgroundColor: color }}
+                        />
+                        <span className="truncate font-semibold text-stone-800">{item.label}</span>
+                      </span>
+                      <span className="shrink-0 pl-2 font-mono text-[11px] font-bold text-stone-700 tabular-nums">
+                        {item.countText} • {item.percentage}%
+                      </span>
+                    </div>
+                    <div className="mt-1 h-1 w-full overflow-hidden rounded-full bg-stone-200/70">
+                      <div
+                        className="h-full rounded-full transition-all"
+                        style={{
+                          width: `${Math.max(2, Math.min(100, item.percentage))}%`,
+                          backgroundColor: color,
+                        }}
+                      />
+                    </div>
+                  </button>
+                </li>
+              );
+            })}
           </ul>
+
+          {pieData.hasOverflow && (
+            <button
+              type="button"
+              data-testid={`${testId}-expand-toggle`}
+              onClick={() => setShowAllItems((v) => !v)}
+              className="w-full rounded-xl border border-stone-200 bg-white px-3 py-1.5 text-[11px] font-bold text-stone-700 hover:bg-stone-100 transition-colors"
+            >
+              {showAllItems ? 'Ringkas ke Top 5' : `Lihat semua ${items.length} item`}
+            </button>
+          )}
         </div>
       )}
     </div>
@@ -297,10 +451,16 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
   isLoading,
   error,
   onChangeFilters,
+  paymentMethod = 'ALL',
+  onClearPaymentMethod,
 }) => {
   const categorySelectId = useId();
   const itemSelectId = useId();
+  const expenseCategorySelectId = useId();
+  const expenseSearchInputId = useId();
   const [hoveredPointIdx, setHoveredPointIdx] = useState<number | null>(null);
+  const [expenseCategoryFilter, setExpenseCategoryFilter] = useState<ExpenseCategory | 'ALL'>('ALL');
+  const [expenseSearchQuery, setExpenseSearchQuery] = useState('');
   const [visibleSeries, setVisibleSeries] = useState({
     omzet: true,
     expenses: true,
@@ -331,6 +491,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
   const salesPieItems = useMemo<DonutPieItem[]>(() => {
     return (analytics?.pie_chart ?? []).map((slice) => ({
       key: slice.key,
+      productId: slice.product_id,
       label: slice.item_name,
       meta: `SKU: ${slice.sku} • Terjual: ${slice.total_qty}`,
       amount: slice.sales_amount,
@@ -340,25 +501,42 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
   }, [analytics?.pie_chart]);
 
   const expensePieItems = useMemo<DonutPieItem[]>(() => {
-    return (analytics?.expenses_pie_chart ?? []).map((slice) => ({
+    const rawSlices = analytics?.expenses_pie_chart ?? [];
+    const normalizedQuery = expenseSearchQuery.trim().toLowerCase();
+
+    const filteredSlices = rawSlices.filter((slice) => {
+      const matchesCategory =
+        expenseCategoryFilter === 'ALL' || slice.category === expenseCategoryFilter;
+      const matchesDescription =
+        normalizedQuery === '' || slice.description.toLowerCase().includes(normalizedQuery);
+      return matchesCategory && matchesDescription;
+    });
+
+    const filteredTotal = filteredSlices.reduce((acc, slice) => acc + slice.total_amount, 0);
+
+    return filteredSlices.map((slice) => ({
       key: slice.key,
       label: slice.description,
       meta: `Kategori: ${EXPENSE_CATEGORY_LABELS[slice.category] ?? slice.category} • Frekuensi: ${slice.count}x`,
       amount: slice.total_amount,
       countText: `${slice.count}x`,
-      percentage: slice.percentage,
+      percentage:
+        filteredTotal > 0 ? Math.round((slice.total_amount / filteredTotal) * 1000) / 10 : 0,
     }));
-  }, [analytics?.expenses_pie_chart]);
+  }, [analytics?.expenses_pie_chart, expenseCategoryFilter, expenseSearchQuery]);
 
-  // Line Chart Geometry (720x280 viewBox)
+  const hasExpenseFilter =
+    expenseCategoryFilter !== 'ALL' || expenseSearchQuery.trim() !== '';
+
+  // Compact Line Chart Geometry (800x220 viewBox -> rendered at 250-270px tall)
   const lineGeometry = useMemo(() => {
     const points = analytics?.line_chart ?? [];
-    const padLeft = 74;
+    const padLeft = 72;
     const padRight = 24;
-    const padTop = 20;
-    const padBottom = 38;
-    const width = 720;
-    const height = 280;
+    const padTop = 16;
+    const padBottom = 34;
+    const width = 800;
+    const height = 220;
     const plotW = width - padLeft - padRight;
     const plotH = height - padTop - padBottom;
 
@@ -371,9 +549,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
 
     const rawMin = Math.min(...activeValues);
     const rawMax = Math.max(...activeValues);
-    const span = Math.max(1000, rawMax - rawMin);
-    const minY = rawMin < 0 ? rawMin - Math.round(span * 0.1) : 0;
-    const maxY = rawMax + Math.round(span * 0.12);
+    const { minY, maxY, tickValues } = computeNiceAxisScale(rawMin, rawMax);
     const totalRange = Math.max(1, maxY - minY);
 
     const toY = (val: number) => padTop + ((maxY - val) / totalRange) * plotH;
@@ -382,15 +558,11 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
         ? padLeft + plotW / 2
         : padLeft + (idx / (points.length - 1)) * plotW;
 
-    const ticks = Array.from({ length: 5 }, (_, i) => {
-      const ratio = i / 4;
-      const value = Math.round(minY + (1 - ratio) * totalRange);
-      return {
-        value,
-        y: padTop + ratio * plotH,
-        label: formatCompactIdr(value),
-      };
-    });
+    const ticks = tickValues.map((value) => ({
+      value,
+      y: toY(value),
+      label: formatCompactIdr(value),
+    }));
 
     const mappedPoints = points.map((pt, idx) => ({
       point: pt,
@@ -427,58 +599,28 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
       ? lineGeometry.mappedPoints[hoveredPointIdx]
       : lineGeometry.mappedPoints[lineGeometry.mappedPoints.length - 1] ?? null;
 
-  const isUnfiltered = filters.category === 'ALL' && filters.product_id === 'ALL';
+  const activeCategory = filters.category ?? 'ALL';
+  const activeProductId = filters.product_id ?? 'ALL';
+  const hasSubFilter =
+    activeCategory !== 'ALL' || activeProductId !== 'ALL' || paymentMethod !== 'ALL';
+
+  const selectedProductName = useMemo(() => {
+    if (activeProductId === 'ALL') return null;
+    return products.find((p) => p.id === activeProductId)?.name ?? activeProductId;
+  }, [activeProductId, products]);
 
   return (
     <section
       data-testid="analytics-charts-section"
       className="space-y-4 rounded-3xl border border-stone-200 bg-white p-6 shadow-sm"
     >
-      {/* Unified Filter Bar (Applies synchronously to Pie + Line Charts) */}
-      <div className="flex flex-wrap items-end justify-between gap-4 border-b border-stone-100 pb-4">
-        <div>
-          <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
-            Dashboard Analitik Penjualan &amp; Keuangan
-          </h2>
-          <p className="mt-0.5 text-xs text-stone-600">
-            Filter periode, kategori, dan item langsung memperbarui Pie Chart &amp; Line Chart
-            serentak. ({PERIOD_LABELS[filters.period ?? 'WEEKLY'].xHint})
-          </p>
-        </div>
+      {/* Analytics Sub-Filter Header (Syncs with Global Date Range) */}
+      <div className="flex flex-wrap items-center justify-between gap-4 border-b border-stone-100 pb-4">
+        <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
+          Analitik Komposisi &amp; Tren Keuangan
+        </h2>
 
         <div className="flex flex-wrap items-center gap-3 text-xs">
-          {/* Period Segmented Switcher */}
-          <div
-            role="group"
-            aria-label="Filter periode grafik"
-            className="flex items-center rounded-xl border border-stone-200 bg-stone-100 p-1"
-          >
-            {ANALYTICS_PERIODS.map((p) => {
-              const active = (filters.period ?? 'WEEKLY') === p;
-              return (
-                <button
-                  key={p}
-                  type="button"
-                  data-testid={`analytics-period-${p}`}
-                  aria-pressed={active}
-                  onClick={() =>
-                    onChangeFilters({
-                      ...filters,
-                      period: p,
-                    })
-                  }
-                  className={`rounded-lg px-3 py-1.5 font-bold transition-all ${
-                    active
-                      ? 'bg-stone-900 text-white shadow-xs'
-                      : 'text-stone-600 hover:text-stone-900'
-                  }`}
-                >
-                  {PERIOD_LABELS[p].label}
-                </button>
-              );
-            })}
-          </div>
-
           {/* Category Filter */}
           <div className="flex items-center gap-1.5">
             <label htmlFor={categorySelectId} className="font-bold text-stone-600 uppercase">
@@ -528,6 +670,57 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
         </div>
       </div>
 
+      {/* Active Cross-Filter Chips */}
+      {hasSubFilter && (
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-amber-200 bg-amber-50/70 px-3.5 py-2 text-xs">
+          <span className="font-bold text-amber-900">Filter Aktif:</span>
+          {paymentMethod !== 'ALL' && (
+            <button
+              type="button"
+              onClick={onClearPaymentMethod}
+              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-bold text-stone-800 border border-amber-300 hover:bg-amber-100"
+            >
+              <span>Metode: {paymentMethod}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
+          {activeCategory !== 'ALL' && (
+            <button
+              type="button"
+              onClick={() => handleCategoryChange('ALL')}
+              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-bold text-stone-800 border border-amber-300 hover:bg-amber-100"
+            >
+              <span>Kategori: {CATEGORY_LABELS[activeCategory] ?? activeCategory}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
+          {selectedProductName && (
+            <button
+              type="button"
+              onClick={() => onChangeFilters({ ...filters, product_id: 'ALL' })}
+              className="inline-flex items-center gap-1 rounded-full bg-white px-2.5 py-0.5 font-bold text-stone-800 border border-amber-300 hover:bg-amber-100"
+            >
+              <span>Item: {selectedProductName}</span>
+              <span aria-hidden="true">×</span>
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              onChangeFilters({
+                ...filters,
+                category: 'ALL',
+                product_id: 'ALL',
+              });
+              onClearPaymentMethod?.();
+            }}
+            className="ml-auto font-bold text-amber-800 underline hover:text-amber-950"
+          >
+            Reset Semua Filter
+          </button>
+        </div>
+      )}
+
       {error && (
         <div
           role="alert"
@@ -537,56 +730,13 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
         </div>
       )}
 
-      {/* Totals Strip for Active Graph Filter */}
-      {analytics && (
-        <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs">
-          <div className="rounded-2xl border border-emerald-200 bg-emerald-50/60 px-4 py-2.5">
-            <div className="font-bold text-emerald-800 uppercase text-[10px]">
-              Omzet Periode
-            </div>
-            <div className="mt-0.5 font-mono text-sm font-black text-emerald-700">
-              {formatRupiah(analytics.totals.omzet)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-rose-200 bg-rose-50/60 px-4 py-2.5">
-            <div className="font-bold text-rose-800 uppercase text-[10px]">
-              Total Pengeluaran ({isUnfiltered ? 'HPP + Mendadak' : 'HPP Item'})
-            </div>
-            <div className="mt-0.5 font-mono text-sm font-black text-rose-700">
-              {formatRupiah(analytics.totals.expenses)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-amber-200 bg-amber-50/60 px-4 py-2.5">
-            <div className="font-bold text-amber-900 uppercase text-[10px]">
-              Net Margin Periode
-            </div>
-            <div
-              className={`mt-0.5 font-mono text-sm font-black ${
-                analytics.totals.net_margin < 0 ? 'text-rose-700' : 'text-amber-800'
-              }`}
-            >
-              {formatRupiah(analytics.totals.net_margin)}
-            </div>
-          </div>
-          <div className="rounded-2xl border border-stone-200 bg-stone-50 px-4 py-2.5">
-            <div className="font-bold text-stone-600 uppercase text-[10px]">
-              Variasi Item Terjual
-            </div>
-            <div className="mt-0.5 font-mono text-sm font-black text-stone-900">
-              {analytics.pie_chart.length} Item
-            </div>
-          </div>
-        </div>
-      )}
-
       {/* Charts Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
-        {/* PIE CHART 1: PENJUALAN PER ITEM */}
+        {/* DONUT 1: KOMPOSISI PENJUALAN PER ITEM */}
         <DonutPieCard
           testId="analytics-pie-card"
-          title="Pie Chart — Penjualan Per Item"
-          subtitle="Proporsi omzet bersih item pada filter aktif."
-          ariaLabel="Diagram Pie penjualan per item"
+          title="Komposisi Penjualan per Item"
+          ariaLabel="Komposisi penjualan per item"
           centerLabel="TOTAL ITEM"
           emptyMessage="Belum ada data penjualan item pada filter periode ini."
           isLoading={isLoading}
@@ -597,83 +747,167 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
           className="lg:col-span-6"
         />
 
-        {/* PIE CHART 2: PENGELUARAN BELANJA DADAKAN */}
+        {/* DONUT 2: KOMPOSISI PENGELUARAN BELANJA DADAKAN */}
         <DonutPieCard
           testId="analytics-expense-pie-card"
-          title="Pie Chart — Pengeluaran Belanja Dadakan"
-          subtitle="Khusus belanja mendadak (expenses) pada periode terpilih — tidak termasuk HPP."
-          ariaLabel="Diagram Pie pengeluaran belanja dadakan"
+          title="Komposisi Pengeluaran Belanja Dadakan"
+          ariaLabel="Komposisi pengeluaran belanja dadakan"
           centerLabel="BELANJA DADAKAN"
-          emptyMessage="Belum ada pengeluaran belanja dadakan pada periode ini."
+          emptyMessage={
+            hasExpenseFilter
+              ? 'Tidak ada pengeluaran belanja dadakan yang cocok dengan filter.'
+              : 'Belum ada pengeluaran belanja dadakan pada periode ini.'
+          }
           isLoading={isLoading}
           items={expensePieItems}
           palette={EXPENSE_PIE_PALETTE}
-          badgeClassName="bg-rose-100 text-rose-900"
-          activeRingClassName="ring-rose-400"
+          badgeClassName="bg-coffee-100 text-coffee-900"
+          activeRingClassName="ring-coffee-400"
           className="lg:col-span-6"
+          filterBar={
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <div className="flex-1 min-w-[150px]">
+                <label htmlFor={expenseSearchInputId} className="sr-only">
+                  Cari deskripsi pengeluaran
+                </label>
+                <input
+                  id={expenseSearchInputId}
+                  data-testid="analytics-expense-search-input"
+                  type="search"
+                  placeholder="Cari deskripsi pengeluaran..."
+                  value={expenseSearchQuery}
+                  onChange={(e) => setExpenseSearchQuery(e.target.value)}
+                  className="w-full rounded-xl border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-800 placeholder:text-stone-400"
+                />
+              </div>
+              <div>
+                <label htmlFor={expenseCategorySelectId} className="sr-only">
+                  Filter kategori belanja dadakan
+                </label>
+                <select
+                  id={expenseCategorySelectId}
+                  data-testid="analytics-expense-category-select"
+                  value={expenseCategoryFilter}
+                  onChange={(e) =>
+                    setExpenseCategoryFilter(e.target.value as ExpenseCategory | 'ALL')
+                  }
+                  className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 font-medium text-stone-800"
+                >
+                  <option value="ALL">Semua Kategori</option>
+                  {EXPENSE_CATEGORIES.map((cat) => (
+                    <option key={cat} value={cat}>
+                      {EXPENSE_CATEGORY_LABELS[cat] ?? cat}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              {hasExpenseFilter && (
+                <button
+                  type="button"
+                  data-testid="analytics-expense-filter-reset"
+                  onClick={() => {
+                    setExpenseCategoryFilter('ALL');
+                    setExpenseSearchQuery('');
+                  }}
+                  className="rounded-xl border border-stone-300 bg-white px-2.5 py-1.5 font-bold text-stone-700 hover:bg-stone-100"
+                >
+                  Reset
+                </button>
+              )}
+            </div>
+          }
         />
 
-        {/* MULTI-LINE CHART CARD (Omzet, Pengeluaran, Net Margin) */}
+        {/* TREND LINE CHART CARD (Omzet, Pengeluaran, Laba Bersih) */}
         <div
           data-testid="analytics-line-card"
           className="lg:col-span-12 rounded-2xl border border-stone-200 bg-stone-50/60 p-4 owner-panel-containment"
         >
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <div>
-              <h3 className="text-xs font-black text-stone-900 uppercase tracking-wider">
-                Grafik Garis — Omzet, Pengeluaran &amp; Net Margin (Rp)
-              </h3>
-              <p className="text-[11px] text-stone-500">
-                Sumbu Y: Nominal (Rp) • Sumbu X: {PERIOD_LABELS[filters.period ?? 'WEEKLY'].xHint}
-              </p>
-            </div>
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <h3 className="text-xs font-black text-stone-900 uppercase tracking-wider">
+              Tren Omzet, Pengeluaran &amp; Laba Bersih
+            </h3>
 
-            {/* Interactive Series Toggles */}
-            <div className="flex flex-wrap items-center gap-2 text-[11px] font-bold">
-              <button
-                type="button"
-                aria-pressed={visibleSeries.omzet}
-                onClick={() => setVisibleSeries((s) => ({ ...s, omzet: !s.omzet }))}
-                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
-                  visibleSeries.omzet
-                    ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
-                    : 'border-stone-200 bg-white text-stone-400'
-                }`}
+            <div className="flex flex-wrap items-center gap-3">
+              {/* Granularity Switcher moved inside Line Chart card */}
+              <div
+                role="group"
+                aria-label="Granularitas grafik tren"
+                className="flex items-center rounded-xl border border-stone-200 bg-white p-0.5 text-[11px]"
               >
-                <span className="h-2 w-2 rounded-full bg-emerald-600" />
-                <span>Omzet</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={visibleSeries.expenses}
-                onClick={() => setVisibleSeries((s) => ({ ...s, expenses: !s.expenses }))}
-                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
-                  visibleSeries.expenses
-                    ? 'border-rose-300 bg-rose-50 text-rose-800'
-                    : 'border-stone-200 bg-white text-stone-400'
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full bg-rose-600" />
-                <span>Pengeluaran</span>
-              </button>
-              <button
-                type="button"
-                aria-pressed={visibleSeries.net_margin}
-                onClick={() => setVisibleSeries((s) => ({ ...s, net_margin: !s.net_margin }))}
-                className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
-                  visibleSeries.net_margin
-                    ? 'border-amber-300 bg-amber-50 text-amber-900'
-                    : 'border-stone-200 bg-white text-stone-400'
-                }`}
-              >
-                <span className="h-2 w-2 rounded-full bg-amber-600" />
-                <span>Net Margin</span>
-              </button>
+                {ANALYTICS_PERIODS.map((p) => {
+                  const active = (filters.period ?? 'WEEKLY') === p;
+                  return (
+                    <button
+                      key={p}
+                      type="button"
+                      data-testid={`analytics-period-${p}`}
+                      aria-pressed={active}
+                      onClick={() =>
+                        onChangeFilters({
+                          ...filters,
+                          period: p,
+                        })
+                      }
+                      className={`rounded-lg px-2.5 py-1 font-bold transition-all ${
+                        active
+                          ? 'bg-[#0d4715] text-white shadow-xs'
+                          : 'text-stone-600 hover:text-stone-900'
+                      }`}
+                    >
+                      {PERIOD_LABELS[p].label}
+                    </button>
+                  );
+                })}
+              </div>
+
+              {/* Interactive Series Toggles */}
+              <div className="flex flex-wrap items-center gap-1.5 text-[11px] font-bold">
+                <button
+                  type="button"
+                  aria-pressed={visibleSeries.omzet}
+                  onClick={() => setVisibleSeries((s) => ({ ...s, omzet: !s.omzet }))}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
+                    visibleSeries.omzet
+                      ? 'border-emerald-300 bg-emerald-50 text-emerald-800'
+                      : 'border-stone-200 bg-white text-stone-400'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full bg-emerald-600" />
+                  <span>Omzet</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={visibleSeries.expenses}
+                  onClick={() => setVisibleSeries((s) => ({ ...s, expenses: !s.expenses }))}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
+                    visibleSeries.expenses
+                      ? 'border-coffee-300 bg-coffee-50 text-coffee-800'
+                      : 'border-stone-200 bg-white text-stone-400'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full bg-coffee-700" />
+                  <span>Pengeluaran</span>
+                </button>
+                <button
+                  type="button"
+                  aria-pressed={visibleSeries.net_margin}
+                  onClick={() => setVisibleSeries((s) => ({ ...s, net_margin: !s.net_margin }))}
+                  className={`flex items-center gap-1.5 rounded-lg border px-2.5 py-1 transition-all ${
+                    visibleSeries.net_margin
+                      ? 'border-amber-300 bg-amber-50 text-amber-900'
+                      : 'border-stone-200 bg-white text-stone-400'
+                  }`}
+                >
+                  <span className="h-2 w-2 rounded-full bg-amber-600" />
+                  <span>Net Margin</span>
+                </button>
+              </div>
             </div>
           </div>
 
           {lineGeometry.mappedPoints.length === 0 ? (
-            <div className="flex h-64 items-center justify-center text-xs text-stone-500">
+            <div className="flex h-56 items-center justify-center text-xs text-stone-500">
               Belum ada titik waktu analitik.
             </div>
           ) : (
@@ -684,11 +918,11 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                   <span className="font-mono font-black text-stone-800">
                     📅 {activePoint.point.label}
                   </span>
-                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] font-bold">
+                  <div className="flex flex-wrap items-center gap-3 font-mono text-[11px] font-bold tabular-nums">
                     <span className="text-emerald-700">
                       Omzet: {formatRupiah(activePoint.point.omzet)}
                     </span>
-                    <span className="text-rose-700">
+                    <span className="text-coffee-700">
                       Pengeluaran: {formatRupiah(activePoint.point.expenses)}
                     </span>
                     <span
@@ -705,11 +939,12 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
               <div className="overflow-x-auto">
                 <svg
                   role="img"
-                  aria-label="Grafik garis Omzet, Pengeluaran, dan Net Margin dalam Rupiah"
+                  aria-label="Tren Omzet, Pengeluaran, dan Laba Bersih dalam Rupiah"
                   viewBox={`0 0 ${lineGeometry.width} ${lineGeometry.height}`}
-                  className="w-full min-w-[540px] h-auto"
+                  preserveAspectRatio="xMidYMid meet"
+                  className="w-full min-w-[540px] h-[250px] sm:h-[270px]"
                 >
-                  {/* Y-axis Horizontal Gridlines & Labels */}
+                  {/* Y-axis Horizontal Gridlines & Clean Human-Readable Labels */}
                   {lineGeometry.ticks.map((tick, idx) => (
                     <g key={idx}>
                       <line
@@ -747,7 +982,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                   {visibleSeries.omzet && lineGeometry.mappedPoints.length > 1 && (
                     <polyline
                       fill="none"
-                      stroke="#059669"
+                      stroke="#0d4715"
                       strokeWidth={2.75}
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -757,7 +992,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                   {visibleSeries.expenses && lineGeometry.mappedPoints.length > 1 && (
                     <polyline
                       fill="none"
-                      stroke="#e11d48"
+                      stroke="#5c3d28"
                       strokeWidth={2.5}
                       strokeLinejoin="round"
                       strokeLinecap="round"
@@ -767,7 +1002,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                   {visibleSeries.net_margin && lineGeometry.mappedPoints.length > 1 && (
                     <polyline
                       fill="none"
-                      stroke="#d97706"
+                      stroke="#ed7a32"
                       strokeWidth={2.5}
                       strokeDasharray="6 3"
                       strokeLinejoin="round"
@@ -805,7 +1040,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             cx={m.x}
                             cy={m.yOmzet}
                             r={isFocused ? 5 : 3.5}
-                            fill="#059669"
+                            fill="#0d4715"
                             stroke="#ffffff"
                             strokeWidth={1.5}
                           />
@@ -815,7 +1050,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             cx={m.x}
                             cy={m.yExpenses}
                             r={isFocused ? 5 : 3.5}
-                            fill="#e11d48"
+                            fill="#5c3d28"
                             stroke="#ffffff"
                             strokeWidth={1.5}
                           />
@@ -825,7 +1060,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
                             cx={m.x}
                             cy={m.yMargin}
                             r={isFocused ? 5 : 3.5}
-                            fill="#d97706"
+                            fill="#ed7a32"
                             stroke="#ffffff"
                             strokeWidth={1.5}
                           />
@@ -833,7 +1068,7 @@ export const AnalyticsChartsPanel: React.FC<AnalyticsChartsPanelProps> = ({
 
                         <text
                           x={m.x}
-                          y={lineGeometry.height - 14}
+                          y={lineGeometry.height - 12}
                           textAnchor="middle"
                           className={`font-mono ${
                             isFocused

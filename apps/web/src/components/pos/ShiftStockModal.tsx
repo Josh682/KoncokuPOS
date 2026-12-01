@@ -1,7 +1,7 @@
 import React, { useState, useEffect, useMemo } from 'react';
 import type { LocalProduct } from '@koncoku/shared';
 import { posRepository } from '../../services/posRepository';
-import { CATEGORY_LABELS, isProductOutOfStock } from '../../utils/format';
+import { CATEGORY_LABELS, formatStockUnit, isProductOutOfStock } from '../../utils/format';
 
 export interface ShiftStockModalProps {
   isOpen: boolean;
@@ -110,7 +110,7 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
         stock_qty: parsedQty,
       });
       setToast(
-        `Stok shift ${product.name} disimpan: ${parsedQty} ${product.unit} (${nextAvailable === 1 ? 'Tersedia' : 'Kosong'}).`
+        `Stok shift ${product.name} disimpan: ${parsedQty} ${formatStockUnit(product.unit)} (${nextAvailable === 1 ? 'Tersedia' : 'Kosong'}).`
       );
       await onUpdated();
     } catch (err) {
@@ -127,12 +127,12 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
     >
       <div className="flex max-h-[88vh] w-full max-w-2xl flex-col overflow-hidden rounded-3xl border border-stone-200 bg-white shadow-2xl">
         {/* Modal Header */}
-        <div className="flex items-start justify-between border-b border-stone-100 px-6 py-4">
+        <div className="flex items-start justify-between border-b border-[#0a3810] bg-[#0d4715] px-6 py-4 text-white">
           <div>
-            <h2 className="text-base font-black text-stone-900">
+            <h2 className="text-base font-black text-white">
               Atur Ketersediaan &amp; Stok Shift
             </h2>
-            <p className="mt-0.5 text-xs text-stone-600">
+            <p className="mt-0.5 text-xs text-white/85">
               Tandai menu kosong/tersedia saat opening shift atau ketika stok/bahan berubah.
             </p>
           </div>
@@ -140,7 +140,7 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
             type="button"
             data-testid="close-shift-stock-modal"
             onClick={onClose}
-            className="rounded-xl border border-stone-200 px-3 py-1.5 text-xs font-bold text-stone-600 hover:bg-stone-100 hover:text-stone-900"
+            className="rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20"
           >
             Tutup
           </button>
@@ -163,7 +163,7 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
                 onClick={() => setShowEmptyOnly(false)}
                 className={`rounded-xl px-3 py-2 text-xs font-bold transition-colors ${
                   !showEmptyOnly
-                    ? 'bg-stone-900 text-white'
+                    ? 'bg-[#0d4715] text-white'
                     : 'border border-stone-200 bg-white text-stone-700 hover:bg-stone-100'
                 }`}
               >
@@ -230,7 +230,7 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
                         {isOut
                           ? 'Kosong / Habis'
                           : isTracked
-                            ? `Stok: ${product.stock_qty} ${product.unit}`
+                            ? `Stok: ${product.stock_qty} ${formatStockUnit(product.unit)}`
                             : 'Ready'}
                       </span>
                     </div>
@@ -256,7 +256,7 @@ export const ShiftStockModal: React.FC<ShiftStockModalProps> = ({
                           }
                           className="w-16 rounded-lg border border-stone-300 px-2 py-1.5 text-right font-mono text-xs font-bold text-stone-900 focus:border-stone-900 focus:outline-none"
                         />
-                        <span className="text-[11px] text-stone-500 mr-1">{product.unit}</span>
+                        <span className="text-[11px] text-stone-500 mr-1">{formatStockUnit(product.unit)}</span>
                         <button
                           type="button"
                           disabled={isSaving}

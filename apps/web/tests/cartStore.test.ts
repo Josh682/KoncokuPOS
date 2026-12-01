@@ -325,7 +325,7 @@ describe('Stage 3 & Stage 9 — Zustand Cart & Checkout Store', () => {
 
       useCartStore.getState().setCustomerName('Budi Promo');
       useCartStore.getState().setOrderType('TAKEAWAY');
-      useCartStore.getState().setCustomerMembership('KOMPENI');
+      useCartStore.getState().setCustomerMembership('KONCO');
       useCartStore.getState().setPaymentMethod('CASH');
       useCartStore.getState().setCashReceived(20000);
 
@@ -342,7 +342,7 @@ describe('Stage 3 & Stage 9 — Zustand Cart & Checkout Store', () => {
           total_amount: 18000,
           cash_received: 20000,
           change_amount: 2000,
-          customer_membership_snapshot: 'KOMPENI',
+          customer_membership_snapshot: 'KONCO',
           items: [],
         } as PublicReceiptData),
       } as unknown as IPosRepository;
@@ -352,9 +352,17 @@ describe('Stage 3 & Stage 9 — Zustand Cart & Checkout Store', () => {
       const sentPayload = (mockRepo.submitCheckout as ReturnType<typeof vi.fn>).mock.calls[0][0];
       expect(sentPayload.order_type).toBe('TAKEAWAY');
       expect(sentPayload.discount_id).toBe(cartPromo.id);
-      expect(sentPayload.customer).toEqual({ name: 'Budi Promo', membership_type: 'KOMPENI' });
+      expect(sentPayload.customer).toEqual({ name: 'Budi Promo', membership_type: 'KONCO' });
 
-      // Resets orderType & membership back to defaults after checkout
+      // Switching to KOMPENI automatically resets orderType back to DINE_IN
+      useCartStore.getState().setOrderType('TAKEAWAY');
+      expect(useCartStore.getState().orderType).toBe('TAKEAWAY');
+      useCartStore.getState().setCustomerMembership('KOMPENI');
+      expect(useCartStore.getState().customerMembership).toBe('KOMPENI');
+      expect(useCartStore.getState().orderType).toBe('DINE_IN');
+
+      // Resets orderType & membership back to defaults
+      useCartStore.getState().clearCart();
       expect(useCartStore.getState().orderType).toBe('DINE_IN');
       expect(useCartStore.getState().customerMembership).toBe('KONCO');
     });
@@ -428,6 +436,57 @@ describe('Stage 3 & Stage 9 — Zustand Cart & Checkout Store', () => {
       // Switching payment method clears stale reference
       useCartStore.getState().setPaymentMethod('TRANSFER');
       expect(useCartStore.getState().paymentReference).toBe('');
+    });
+
+    it('rejects non-zero TEMPO DP when total is 0 and enforces 4-digit QRIS reference on TEMPO DP > 0', async () => {
+      const freeCartPromo = {
+        ...cartPromo,
+        id: '01931000-0000-7000-8000-000000000999',
+        discount_value: 100,
+      };
+      useCartStore.getState().setDiscounts([freeCartPromo]);
+      useCartStore.getState().addItem(availableDrinkProduct);
+      useCartStore.getState().setCustomerMembership('KOMPENI');
+      useCartStore.getState().setCustomerName('B2B Gratis');
+      useCartStore.getState().setIsTempo(true);
+      useCartStore.getState().setDueDate('2026-12-31');
+      expect(useCartStore.getState().getTotalAmount()).toBe(0);
+
+      useCartStore.getState().setDownPaymentAmount(5000);
+      expect(useCartStore.getState().isDownPaymentValid()).toBe(false);
+      expect(useCartStore.getState().canCheckout()).toBe(false);
+
+      // With non-zero total & QRIS DP > 0, require exact 4-digit QRIS reference
+      useCartStore.getState().setDiscounts([]);
+      useCartStore.getState().setDownPaymentAmount(10000);
+      useCartStore.getState().setPaymentMethod('QRIS');
+      expect(useCartStore.getState().isQrisReferenceValid()).toBe(false);
+      expect(useCartStore.getState().canCheckout()).toBe(false);
+
+      useCartStore.getState().setPaymentReference('1234');
+      expect(useCartStore.getState().isQrisReferenceValid()).toBe(true);
+      expect(useCartStore.getState().canCheckout()).toBe(true);
+
+      const mockRepo = {
+        submitCheckout: vi.fn().mockResolvedValue({
+          invoice_number: 'KCK-261201-0099',
+          created_at: Date.now(),
+          status: 'COMPLETED',
+          payment_method: 'TEMPO',
+          payment_reference: '1234',
+          total_amount: 22000,
+          paid_amount: 10000,
+          remaining_amount: 12000,
+          items: [],
+        } as PublicReceiptData),
+      } as unknown as IPosRepository;
+
+      await useCartStore.getState().submitCheckout(mockRepo);
+      const sent = (mockRepo.submitCheckout as ReturnType<typeof vi.fn>).mock.calls[0][0];
+      expect(sent.is_tempo).toBe(true);
+      expect(sent.payment_method).toBe('QRIS');
+      expect(sent.down_payment_amount).toBe(10000);
+      expect(sent.payment_reference).toBe('1234');
     });
   });
 });

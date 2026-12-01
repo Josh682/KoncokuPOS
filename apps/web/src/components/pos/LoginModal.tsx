@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react';
 import { useAuthStore } from '../../stores/authStore';
+import { BrandLogo } from '../common/BrandLogo';
 
 interface LoginModalProps {
   initialIsAuthenticated?: boolean;
@@ -34,25 +35,39 @@ export const LoginModal: React.FC<LoginModalProps> = ({ initialIsAuthenticated }
       await login(username.trim().toLowerCase(), password);
       setUsername('');
       setPassword('');
+      const loggedInRole = useAuthStore.getState().user?.role;
+      if (typeof window !== 'undefined') {
+        const currentPath = window.location.pathname;
+        if (
+          loggedInRole === 'OWNER' &&
+          !currentPath.startsWith('/owner') &&
+          !currentPath.startsWith('/admin')
+        ) {
+          window.history.pushState({}, '', '/owner');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        } else if (
+          loggedInRole === 'CASHIER' &&
+          (currentPath.startsWith('/owner') || currentPath.startsWith('/admin'))
+        ) {
+          window.history.pushState({}, '', '/');
+          window.dispatchEvent(new PopStateEvent('popstate'));
+        }
+      }
     } catch {
       setPassword('');
     }
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-stone-900/80 backdrop-blur-md p-4">
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-gradient-to-br from-[#0d4715] via-[#F6F1E7] to-[#2B1B12] p-4">
       <div
         data-testid="login-modal"
         className="w-full max-w-sm rounded-3xl bg-white p-7 shadow-2xl border border-stone-200 animate-in zoom-in-95 duration-200"
       >
         {/* Brand Header */}
         <div className="text-center">
-          <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-stone-900 text-white shadow-md">
-            <span className="font-mono font-extrabold text-xl tracking-tighter">KC</span>
-          </div>
-
-          <h2 className="mt-4 text-xl font-black text-stone-900">Koncoku POS</h2>
-          <p className="mt-1 text-xs text-stone-500">
+          <BrandLogo className="mx-auto h-12 w-auto object-contain" />
+          <p className="mt-3 text-xs text-stone-600">
             Masuk menggunakan Username &amp; Password Kasir atau Owner
           </p>
         </div>
@@ -112,9 +127,9 @@ export const LoginModal: React.FC<LoginModalProps> = ({ initialIsAuthenticated }
             type="submit"
             data-testid="login-submit-button"
             disabled={isLoading || !username.trim() || password.length < 4}
-            className="w-full rounded-2xl bg-stone-900 py-3 text-sm font-bold text-white shadow hover:bg-stone-800 active:scale-[0.98] disabled:opacity-50 transition-all"
+            className="w-full rounded-2xl bg-[#0d4715] py-3 text-sm font-bold text-white shadow hover:bg-[#0a3810] active:scale-[0.98] disabled:opacity-50 transition-all"
           >
-            {isLoading ? 'Memverifikasi...' : 'Masuk ke Kasir'}
+            {isLoading ? 'Memverifikasi...' : 'Masuk'}
           </button>
         </form>
       </div>

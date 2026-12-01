@@ -10,17 +10,23 @@ import {
   type AdminCustomersByMembershipResponse,
   type AdminAnalyticsResponse,
   type AnalyticsFilterQuery,
+  type AnalyticsPeriod,
+  type PaymentMethod,
   PRODUCT_CATEGORIES,
   formatRupiah,
 } from '@koncoku/shared';
 import { posRepository } from '../services/posRepository';
 import { useAuthStore } from '../stores/authStore';
+import { isAbortError } from '../utils/async';
 import { compressImageToWebp, MAX_IMAGE_BYTES } from '../utils/imageCompressor';
 import {
   dateStrToWibEndMs,
   dateStrToWibStartMs,
+  formatStockUnit,
   todayWibDateStr,
 } from '../utils/format';
+import { BrandLogo } from '../components/common/BrandLogo';
+import { LoginModal } from '../components/pos/LoginModal';
 import { CatalogImportModal } from '../components/owner/CatalogImportModal';
 import { DiscountsTab } from '../components/owner/DiscountsTab';
 import { CustomersTab } from '../components/owner/CustomersTab';
@@ -28,21 +34,98 @@ import { CashiersAttendanceTab } from '../components/owner/CashiersAttendanceTab
 import { AnalyticsChartsPanel } from '../components/owner/AnalyticsChartsPanel';
 import { RawExportPanel } from '../components/owner/RawExportPanel';
 import { InventoryExpensesSection } from '../components/owner/InventoryExpensesSection';
+import { ReceivablesView } from '../components/receivables/ReceivablesView';
+import { OwnerProfileTab } from '../components/owner/OwnerProfileTab';
 
-type AdminTab = 'REPORTS' | 'CATALOG' | 'DISCOUNTS' | 'CUSTOMERS' | 'INVENTORY' | 'CASHIERS';
+type AdminTab =
+  | 'REPORTS'
+  | 'RECEIVABLES'
+  | 'CATALOG'
+  | 'DISCOUNTS'
+  | 'CUSTOMERS'
+  | 'INVENTORY'
+  | 'CASHIERS'
+  | 'PROFILE';
 
 const OWNER_TABS: ReadonlyArray<{
   id: AdminTab;
   testId: string;
   label: string;
 }> = [
-  { id: 'REPORTS', testId: 'tab-reports-button', label: '📊 Ringkasan Laba & HPP' },
-  { id: 'CATALOG', testId: 'tab-catalog-button', label: '☕ Katalog & Ketersediaan Cepat' },
-  { id: 'DISCOUNTS', testId: 'tab-discounts-button', label: '🏷️ Diskon & Promosi' },
-  { id: 'CUSTOMERS', testId: 'tab-customers-button', label: '👥 Database Customer' },
-  { id: 'INVENTORY', testId: 'tab-inventory-button', label: '📦 Restock & Stok Opname' },
-  { id: 'CASHIERS', testId: 'tab-cashiers-button', label: '🧑‍🍳 Kasir & Absensi' },
+  { id: 'REPORTS', testId: 'tab-reports-button', label: 'Ringkasan Laba & HPP' },
+  { id: 'RECEIVABLES', testId: 'tab-receivables-button', label: 'Piutang' },
+  { id: 'CATALOG', testId: 'tab-catalog-button', label: 'Katalog & Ketersediaan Cepat' },
+  { id: 'DISCOUNTS', testId: 'tab-discounts-button', label: 'Diskon & Promosi' },
+  { id: 'CUSTOMERS', testId: 'tab-customers-button', label: 'Database Customer' },
+  { id: 'INVENTORY', testId: 'tab-inventory-button', label: 'Restock & Stok Opname' },
+  { id: 'CASHIERS', testId: 'tab-cashiers-button', label: 'Kasir & Absensi' },
+  { id: 'PROFILE', testId: 'tab-profile-button', label: 'Profil Owner' },
 ];
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+const WIB_OFFSET_MS = 7 * 60 * 60 * 1000;
+
+function computePresetDateRange(preset: AnalyticsPeriod, nowMs = Date.now()): {
+  fromDate: string;
+  toDate: string;
+} {
+  const toDate = todayWibDateStr(nowMs);
+  if (preset === 'WEEKLY') {
+    return { fromDate: todayWibDateStr(nowMs - 6 * DAY_MS), toDate };
+  }
+  if (preset === 'MONTHLY') {
+    return { fromDate: todayWibDateStr(nowMs - 27 * DAY_MS), toDate };
+  }
+  // YEARLY: first day of month 11 months back in WIB
+  const shifted = new Date(nowMs + WIB_OFFSET_MS);
+  const totalMonths = shifted.getUTCFullYear() * 12 + shifted.getUTCMonth() - 11;
+  const year = Math.floor(totalMonths / 12);
+  const month1To12 = (totalMonths % 12) + 1;
+  return {
+    fromDate: `${year}-${String(month1To12).padStart(2, '0')}-01`,
+    toDate,
+  };
+}
+
+function formatPeriodDeltaBadge(
+  current: number,
+  previous: number | undefined,
+  invertPolarity = false
+): { text: string; className: string } | null {
+  if (previous === undefined) return null;
+  if (previous === 0 && current === 0) {
+    return {
+      text: '0% vs periode lalu',
+      className: 'bg-stone-100 text-stone-600',
+    };
+  }
+  if (previous === 0) {
+    const positive = current > 0;
+    const favorable = invertPolarity ? !positive : positive;
+    return {
+      text: positive ? '↑ Baru vs periode lalu' : '↓ Turun vs periode lalu',
+      className: favorable
+        ? 'bg-emerald-100 text-emerald-800'
+        : 'bg-rose-100 text-rose-800',
+    };
+  }
+
+  const pct = ((current - previous) / Math.abs(previous)) * 100;
+  const rounded = Math.round(pct * 10) / 10;
+  const arrow = rounded > 0 ? '↑ +' : rounded < 0 ? '↓ ' : '';
+  const formattedPct = `${arrow}${rounded.toFixed(1).replace(/\.0$/, '').replace('.', ',')}%`;
+  const favorable = invertPolarity ? rounded <= 0 : rounded >= 0;
+
+  return {
+    text: `${formattedPct} vs periode lalu`,
+    className:
+      rounded === 0
+        ? 'bg-stone-100 text-stone-600'
+        : favorable
+          ? 'bg-emerald-100 text-emerald-800'
+          : 'bg-rose-100 text-rose-800',
+  };
+}
 
 export interface OwnerDashboardPageProps {
   initialIsOwner?: boolean;
@@ -51,21 +134,18 @@ export interface OwnerDashboardPageProps {
 export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialIsOwner }) => {
   const user = useAuthStore((s) => s.user);
   const isAuthenticated = useAuthStore((s) => s.isAuthenticated);
-  const login = useAuthStore((s) => s.login);
   const logout = useAuthStore((s) => s.logout);
 
   const [activeTab, setActiveTab] = useState<AdminTab>('REPORTS');
-  const [ownerUsername, setOwnerUsername] = useState('');
-  const [ownerPassword, setOwnerPassword] = useState('');
-  const [loginError, setLoginError] = useState<string | null>(null);
-  const [isLoading, setIsLoading] = useState(false);
 
-  // Tab 1: Reports & Analytics State
+  // Tab 1: Unified Reports & Analytics State (7 days default matching WEEKLY)
   const [summary, setSummary] = useState<AdminReportSummary | null>(null);
-  const [fromDate, setFromDate] = useState<string>(() =>
-    todayWibDateStr(Date.now() - 7 * 24 * 60 * 60 * 1000)
+  const [activeDatePreset, setActiveDatePreset] = useState<AnalyticsPeriod | 'CUSTOM'>('WEEKLY');
+  const [fromDate, setFromDate] = useState<string>(
+    () => computePresetDateRange('WEEKLY').fromDate
   );
-  const [toDate, setToDate] = useState<string>(() => todayWibDateStr());
+  const [toDate, setToDate] = useState<string>(() => computePresetDateRange('WEEKLY').toDate);
+  const [selectedPaymentMethod, setSelectedPaymentMethod] = useState<PaymentMethod | 'ALL'>('ALL');
   const [isReportsLoading, setIsReportsLoading] = useState(false);
 
   const [analyticsFilters, setAnalyticsFilters] = useState<AnalyticsFilterQuery>({
@@ -128,6 +208,17 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   });
   const [uploadStatus, setUploadStatus] = useState<string | null>(null);
   const [formError, setFormError] = useState<string | null>(null);
+  const [isUploadingImage, setIsUploadingImage] = useState(false);
+  const [isSavingProduct, setIsSavingProduct] = useState(false);
+  const [togglingProductIds, setTogglingProductIds] = useState<Record<string, boolean>>({});
+  const isMountedRef = useRef(true);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+    };
+  }, []);
 
   // Tab 3: Inventory Mutation State
   const [adjustProductId, setAdjustProductId] = useState('');
@@ -139,9 +230,10 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   const [isAdjusting, setIsAdjusting] = useState(false);
 
   const currentUser = user || posRepository.getCurrentUser();
+  const isLoggedIn = Boolean(isAuthenticated || posRepository.getCurrentUser());
   const isOwner =
     initialIsOwner ??
-    Boolean((isAuthenticated || posRepository.getCurrentUser()) && currentUser?.role === 'OWNER');
+    Boolean(isLoggedIn && currentUser?.role === 'OWNER');
 
   // Navigation back to POS
   const navigateToPos = () => {
@@ -151,128 +243,219 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
     }
   };
 
-  // Handle Owner Username/Password Login if unauthenticated or logged in as Cashier
-  const handleOwnerLoginSubmit = async (e: React.FormEvent) => {
-    e.preventDefault();
-    setLoginError(null);
-    if (!ownerUsername.trim() || ownerPassword.length < 4) {
-      setLoginError('Masukkan username dan password Owner yang valid');
-      return;
+  useEffect(() => {
+    if (!initialIsOwner && isAuthenticated && currentUser && currentUser.role !== 'OWNER') {
+      navigateToPos();
     }
-    setIsLoading(true);
-    try {
-      await login(ownerUsername.trim().toLowerCase(), ownerPassword);
-      const currentUser = posRepository.getCurrentUser();
-      if (currentUser?.role !== 'OWNER') {
-        setLoginError('Akun ini adalah Kasir biasa. Hanya role OWNER yang dapat mengakses Back-Office.');
-      } else {
-        setOwnerUsername('');
-        setOwnerPassword('');
-      }
-    } catch (err) {
-      setLoginError((err as Error)?.message || 'Username atau password salah');
-    } finally {
-      setIsLoading(false);
-    }
-  };
+  }, [initialIsOwner, isAuthenticated, currentUser]);
 
   // Load Reports Summary
-  const loadReports = useCallback(async () => {
-    if (!isOwner) return;
-    setIsReportsLoading(true);
-    try {
-      const fromMs = dateStrToWibStartMs(fromDate);
-      const toMs = dateStrToWibEndMs(toDate);
-      const data = await posRepository.getAdminReportSummary(fromMs, toMs);
-      setSummary(data);
-    } catch (err) {
-      console.error('Failed to load reports summary:', err);
-    } finally {
-      setIsReportsLoading(false);
-    }
-  }, [isOwner, fromDate, toDate]);
+  const loadReports = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isOwner) return;
+      setIsReportsLoading(true);
+      try {
+        const fromMs = dateStrToWibStartMs(fromDate);
+        const toMs = dateStrToWibEndMs(toDate);
+        const data = await posRepository.getAdminReportSummary(fromMs, toMs, signal);
+        if (!isMountedRef.current || signal?.aborted) return;
+        setSummary(data);
+      } catch (err) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
+        console.error('Failed to load reports summary:', err);
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsReportsLoading(false);
+        }
+      }
+    },
+    [isOwner, fromDate, toDate]
+  );
 
-  // Load Analytics Graphs
+  // Load Analytics Graphs (synced with global [fromDate, toDate] & payment method)
   const loadAnalytics = useCallback(
-    async (filters: AnalyticsFilterQuery) => {
+    async (
+      filters: AnalyticsFilterQuery,
+      range?: { fromDate: string; toDate: string },
+      paymentMethod: PaymentMethod | 'ALL' = 'ALL',
+      signal?: AbortSignal
+    ) => {
       if (!isOwner) return;
       setIsAnalyticsLoading(true);
       setAnalyticsError(null);
       try {
-        const data = await posRepository.getAdminAnalytics(filters);
+        const activeFrom = range?.fromDate ?? fromDate;
+        const activeTo = range?.toDate ?? toDate;
+        const fromMs = dateStrToWibStartMs(activeFrom);
+        const toMs = dateStrToWibEndMs(activeTo);
+        const data = await posRepository.getAdminAnalytics(
+          {
+            ...filters,
+            from: fromMs,
+            to: toMs,
+            payment_method: paymentMethod,
+          },
+          signal
+        );
+        if (!isMountedRef.current || signal?.aborted) return;
         setAnalytics(data);
       } catch (err) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
         setAnalyticsError(
           err instanceof Error ? err.message : 'Gagal memuat data grafik analitik'
         );
       } finally {
-        setIsAnalyticsLoading(false);
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsAnalyticsLoading(false);
+        }
+      }
+    },
+    [isOwner, fromDate, toDate]
+  );
+
+  const handleSelectDatePreset = (preset: AnalyticsPeriod) => {
+    const nextRange = computePresetDateRange(preset);
+    setActiveDatePreset(preset);
+    setFromDate(nextRange.fromDate);
+    setToDate(nextRange.toDate);
+    setAnalyticsFilters((prev) => ({
+      ...prev,
+      period: preset,
+    }));
+  };
+
+  const handleChangeAnalyticsFilters = (next: AnalyticsFilterQuery) => {
+    if (next.period && next.period !== analyticsFilters.period) {
+      const nextRange = computePresetDateRange(next.period);
+      setActiveDatePreset(next.period);
+      setFromDate(nextRange.fromDate);
+      setToDate(nextRange.toDate);
+    }
+    setAnalyticsFilters(next);
+  };
+
+  const handleTogglePaymentMethodFilter = (method: PaymentMethod) => {
+    setSelectedPaymentMethod((prev) => (prev === method ? 'ALL' : method));
+  };
+
+  // Load Products for Catalog & Analytics Item Dropdown
+  const loadProducts = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isOwner) return;
+      setIsCatalogLoading(true);
+      try {
+        const data = await posRepository.getAdminProducts(signal);
+        if (!isMountedRef.current || signal?.aborted) return;
+        setProducts(data);
+      } catch (err) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
+        console.error('Failed to load admin products:', err);
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsCatalogLoading(false);
+        }
       }
     },
     [isOwner]
   );
 
-  // Load Products for Catalog & Analytics Item Dropdown
-  const loadProducts = useCallback(async () => {
-    if (!isOwner) return;
-    setIsCatalogLoading(true);
-    try {
-      const data = await posRepository.getAdminProducts();
-      setProducts(data);
-    } catch (err) {
-      console.error('Failed to load admin products:', err);
-    } finally {
-      setIsCatalogLoading(false);
-    }
-  }, [isOwner]);
+  const loadDiscounts = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isOwner) return;
+      setIsDiscountsLoading(true);
+      try {
+        const data = await posRepository.getAdminDiscounts(signal);
+        if (!isMountedRef.current || signal?.aborted) return;
+        setDiscounts(data);
+      } catch (err) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
+        console.error('Failed to load admin discounts:', err);
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsDiscountsLoading(false);
+        }
+      }
+    },
+    [isOwner]
+  );
 
-  const loadDiscounts = useCallback(async () => {
-    if (!isOwner) return;
-    setIsDiscountsLoading(true);
-    try {
-      const data = await posRepository.getAdminDiscounts();
-      setDiscounts(data);
-    } catch (err) {
-      console.error('Failed to load admin discounts:', err);
-    } finally {
-      setIsDiscountsLoading(false);
-    }
-  }, [isOwner]);
+  const loadCustomers = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isOwner) return;
+      setIsCustomersLoading(true);
+      try {
+        const data = await posRepository.getAdminCustomers(signal);
+        if (!isMountedRef.current || signal?.aborted) return;
+        setCustomersByMembership(data);
+      } catch (err) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
+        console.error('Failed to load admin customers:', err);
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsCustomersLoading(false);
+        }
+      }
+    },
+    [isOwner]
+  );
 
-  const loadCustomers = useCallback(async () => {
-    if (!isOwner) return;
-    setIsCustomersLoading(true);
-    try {
-      const data = await posRepository.getAdminCustomers();
-      setCustomersByMembership(data);
-    } catch (err) {
-      console.error('Failed to load admin customers:', err);
-    } finally {
-      setIsCustomersLoading(false);
-    }
-  }, [isOwner]);
+  const loadUsers = useCallback(
+    async (signal?: AbortSignal) => {
+      if (!isOwner) return;
+      setIsCashiersLoading(true);
+      try {
+        const users = await posRepository.getAdminUsers(signal);
+        if (!isMountedRef.current || signal?.aborted) return;
+        setCashiers(users);
+      } catch (err) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
+        console.error('Failed to load admin users:', err);
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setIsCashiersLoading(false);
+        }
+      }
+    },
+    [isOwner]
+  );
 
-  const loadUsers = useCallback(async () => {
-    if (!isOwner) return;
-    setIsCashiersLoading(true);
-    try {
-      const users = await posRepository.getAdminUsers();
-      setCashiers(users);
-    } catch (err) {
-      console.error('Failed to load admin users:', err);
-    } finally {
-      setIsCashiersLoading(false);
-    }
-  }, [isOwner]);
+  const attendanceControllerRef = useRef<AbortController | null>(null);
+  useEffect(() => {
+    return () => {
+      attendanceControllerRef.current?.abort();
+    };
+  }, []);
 
   const loadAttendance = useCallback(
-    async (params?: { from?: number; to?: number; user_id?: string }) => {
+    async (params?: { from?: number; to?: number; user_id?: string }, externalSignal?: AbortSignal) => {
       if (!isOwner) return;
+      attendanceControllerRef.current?.abort();
+      const controller = new AbortController();
+      attendanceControllerRef.current = controller;
+
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort();
+        } else {
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+
       try {
-        const logs = await posRepository.getAttendanceLogs(params);
+        const logs = await posRepository.getAttendanceLogs(params, controller.signal);
+        if (!isMountedRef.current || controller.signal.aborted) return;
         setAttendanceLogs(logs);
       } catch (err) {
+        if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) return;
         console.error('Failed to load attendance logs:', err);
+      } finally {
+        if (externalSignal) {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+        if (attendanceControllerRef.current === controller) {
+          attendanceControllerRef.current = null;
+        }
       }
     },
     [isOwner]
@@ -280,23 +463,28 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
 
   useEffect(() => {
     if (!isOwner) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+
     if (activeTab === 'REPORTS') {
-      void loadReports();
-      void loadProducts();
+      void loadReports(signal);
+      void loadProducts(signal);
     } else if (activeTab === 'CATALOG' || activeTab === 'INVENTORY') {
-      void loadProducts();
+      void loadProducts(signal);
       if (activeTab === 'INVENTORY') {
-        void loadReports();
+        void loadReports(signal);
       }
     } else if (activeTab === 'DISCOUNTS') {
-      void loadProducts();
-      void loadDiscounts();
+      void loadProducts(signal);
+      void loadDiscounts(signal);
     } else if (activeTab === 'CUSTOMERS') {
-      void loadCustomers();
+      void loadCustomers(signal);
     } else if (activeTab === 'CASHIERS') {
-      void loadUsers();
-      void loadAttendance();
+      void loadUsers(signal);
+      void loadAttendance(undefined, signal);
     }
+
+    return () => controller.abort();
   }, [
     isOwner,
     activeTab,
@@ -309,10 +497,16 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   ]);
 
   useEffect(() => {
-    if (isOwner && activeTab === 'REPORTS') {
-      void loadAnalytics(analyticsFilters);
-    }
-  }, [isOwner, activeTab, analyticsFilters, loadAnalytics]);
+    if (!isOwner || activeTab !== 'REPORTS') return;
+    const controller = new AbortController();
+    void loadAnalytics(
+      analyticsFilters,
+      { fromDate, toDate },
+      selectedPaymentMethod,
+      controller.signal
+    );
+    return () => controller.abort();
+  }, [isOwner, activeTab, analyticsFilters, fromDate, toDate, selectedPaymentMethod, loadAnalytics]);
 
   const selectAdminTab = (tabId: AdminTab) => {
     setActiveTab(tabId);
@@ -385,8 +579,10 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
     setIsProductModalOpen(true);
   };
 
-  // Instant toggle is_available
+  // Instant toggle is_available with per-product in-flight lock
   const handleToggleAvailability = async (p: ProductEntity) => {
+    if (togglingProductIds[p.id]) return;
+    setTogglingProductIds((prev) => ({ ...prev, [p.id]: true }));
     const nextAvailability = p.is_available === 1 ? 0 : 1;
     // Optimistic update
     setProducts((prev) =>
@@ -397,41 +593,61 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
     } catch (err) {
       console.error('Failed to update availability:', err);
       // Revert on failure
-      setProducts((prev) =>
-        prev.map((item) => (item.id === p.id ? { ...item, is_available: p.is_available } : item))
-      );
+      if (isMountedRef.current) {
+        setProducts((prev) =>
+          prev.map((item) => (item.id === p.id ? { ...item, is_available: p.is_available } : item))
+        );
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setTogglingProductIds((prev) => {
+          const next = { ...prev };
+          delete next[p.id];
+          return next;
+        });
+      }
     }
   };
 
   // Handle Image Upload & Client Compression
   const handleImageFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
-    if (!file) return;
+    if (!file || isUploadingImage) return;
 
+    setIsUploadingImage(true);
     setUploadStatus('Mengompresi gambar ke .webp < 40KB...');
     setFormError(null);
 
     try {
       const originalSize = file.size;
       const compressedBlob = await compressImageToWebp(file, { maxDimension: 400, maxBytes: MAX_IMAGE_BYTES });
+      if (!isMountedRef.current) return;
 
       setUploadStatus(
         `Kompresi berhasil (${(originalSize / 1024).toFixed(1)} KB → ${(compressedBlob.size / 1024).toFixed(1)} KB). Mengunggah ke R2...`
       );
 
       const result = await posRepository.uploadImage(compressedBlob);
+      if (!isMountedRef.current) return;
       setFormData((prev) => ({ ...prev, image_url: result.url }));
       setUploadStatus(`Unggah sukses! (${(compressedBlob.size / 1024).toFixed(1)} KB)`);
     } catch (err) {
       console.error('Compression/upload error:', err);
+      if (!isMountedRef.current) return;
       setUploadStatus(null);
       setFormError((err as Error)?.message || 'Gagal mengompresi atau mengunggah gambar');
+    } finally {
+      if (isMountedRef.current) {
+        setIsUploadingImage(false);
+      }
     }
   };
 
   // Submit Add / Edit Product Form
   const handleProductFormSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSavingProduct || isUploadingImage) return;
+    setIsSavingProduct(true);
     setFormError(null);
     try {
       if (editingProduct) {
@@ -460,16 +676,23 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
           image_url: formData.image_url,
         });
       }
+      if (!isMountedRef.current) return;
       setIsProductModalOpen(false);
       await loadProducts();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setFormError((err as Error)?.message || 'Gagal menyimpan produk');
+    } finally {
+      if (isMountedRef.current) {
+        setIsSavingProduct(false);
+      }
     }
   };
 
   // Handle Inventory Adjust Form
   const handleInventoryAdjustSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isAdjusting) return;
     setAdjustErrorMessage(null);
     setAdjustSuccessMessage(null);
 
@@ -486,6 +709,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
         amount: Number(adjustAmount),
         notes: adjustNotes || undefined,
       });
+      if (!isMountedRef.current) return;
 
       setAdjustSuccessMessage(
         `Sukses! Stok akhir: ${res.stock_after} (Perubahan: ${res.qty_delta > 0 ? '+' : ''}${res.qty_delta})`
@@ -494,9 +718,12 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
       await loadProducts();
       await loadReports();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setAdjustErrorMessage((err as Error)?.message || 'Gagal menyesuaikan stok');
     } finally {
-      setIsAdjusting(false);
+      if (isMountedRef.current) {
+        setIsAdjusting(false);
+      }
     }
   };
 
@@ -512,87 +739,41 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   // Tracked stock products for Restock / Opname Tab
   const trackedStockProducts = products.filter((p) => p.inventory_type === 'TRACKED_STOCK');
 
-  // Guard screen: Require Owner Username & Password login
+  // Unified login / non-Owner role guard
   if (!isOwner) {
+    if (!isLoggedIn || !currentUser) {
+      return (
+        <div className="min-h-screen w-screen bg-gradient-to-br from-[#0d4715] via-[#F6F1E7] to-[#2B1B12]">
+          <LoginModal initialIsAuthenticated={false} />
+        </div>
+      );
+    }
+
     return (
-      <div className="flex min-h-screen w-screen items-center justify-center bg-stone-100 p-4 font-sans text-stone-900">
-        <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-8 shadow-xl">
-          <div className="text-center">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-amber-600 text-2xl font-black text-white shadow-md">
-              👑
-            </div>
-            <h1 className="mt-4 text-2xl font-black tracking-tight text-stone-900">
-              Koncoku Back-Office
-            </h1>
-            <p className="mt-1 text-xs text-stone-600">
-              Area khusus Owner Koncoku Cafe &amp; Roastery. Masuk dengan Username &amp; Password Owner untuk membuka dashboard audit &amp; manajemen.
-            </p>
-          </div>
-
-          <form onSubmit={handleOwnerLoginSubmit} className="mt-6 space-y-4">
-            <div>
-              <label htmlFor="owner-username-input" className="block text-xs font-bold text-stone-700 uppercase tracking-wider">
-                Username Owner
-              </label>
-              <input
-                id="owner-username-input"
-                type="text"
-                autoComplete="username"
-                value={ownerUsername}
-                onChange={(e) => setOwnerUsername(e.target.value)}
-                placeholder="owner"
-                autoFocus
-                className="mt-1 block w-full rounded-2xl border border-stone-300 px-4 py-3 text-sm text-stone-900 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-              />
-            </div>
-
-            <div>
-              <label htmlFor="owner-password-input" className="block text-xs font-bold text-stone-700 uppercase tracking-wider">
-                Password Owner
-              </label>
-              <input
-                id="owner-password-input"
-                type="password"
-                autoComplete="current-password"
-                value={ownerPassword}
-                onChange={(e) => setOwnerPassword(e.target.value)}
-                placeholder="••••••"
-                className="mt-1 block w-full rounded-2xl border border-stone-300 px-4 py-3 text-sm text-stone-900 placeholder-stone-400 focus:border-amber-600 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-              />
-            </div>
-
-            {loginError && (
-              <div className="rounded-xl bg-red-50 p-3 text-xs font-semibold text-red-600 border border-red-200">
-                {loginError}
-              </div>
-            )}
-
-            <button
-              type="submit"
-              disabled={isLoading || !ownerUsername.trim() || ownerPassword.length < 4}
-              className="w-full rounded-2xl bg-stone-900 py-3.5 text-sm font-bold text-white shadow hover:bg-stone-800 disabled:opacity-50 transition-all active:scale-[0.98]"
-            >
-              {isLoading ? 'Memverifikasi...' : 'Buka Dashboard Owner'}
-            </button>
-          </form>
-
-          <div className="mt-6 pt-6 border-t border-stone-100 flex items-center justify-between">
+      <div className="flex min-h-screen w-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900">
+        <div className="w-full max-w-md rounded-3xl border border-stone-200 bg-white p-8 shadow-xl text-center">
+          <BrandLogo className="mx-auto h-12 w-auto object-contain" />
+          <p className="mt-4 text-sm font-bold text-stone-900">
+            Akses Khusus Owner
+          </p>
+          <p className="mt-1 text-xs text-stone-600">
+            Akun kasir tidak memiliki akses ke halaman Back-Office.
+          </p>
+          <div className="mt-6 flex items-center justify-center gap-3">
             <button
               type="button"
               onClick={navigateToPos}
-              className="text-xs font-bold text-stone-600 hover:text-stone-900 flex items-center gap-1"
+              className="rounded-xl bg-[#0d4715] px-4 py-2.5 text-xs font-bold text-white hover:bg-[#0a3810]"
             >
               ← Kembali ke Layar Kasir
             </button>
-            {isAuthenticated && (
-              <button
-                type="button"
-                onClick={logout}
-                className="text-xs font-bold text-red-600 hover:text-red-700"
-              >
-                Ganti Akun
-              </button>
-            )}
+            <button
+              type="button"
+              onClick={logout}
+              className="rounded-xl border border-stone-300 px-4 py-2.5 text-xs font-bold text-stone-700 hover:bg-stone-50"
+            >
+              Ganti Akun
+            </button>
           </div>
         </div>
       </div>
@@ -600,84 +781,93 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
   }
 
   return (
-    <div className="h-screen max-h-screen overflow-hidden bg-stone-100 font-sans text-stone-900 flex flex-col">
-      {/* Top Navbar */}
-      <header className="flex-shrink-0 z-30 flex flex-wrap lg:flex-nowrap items-center justify-between gap-3 border-b border-stone-200 bg-white px-6 py-3 shadow-sm">
-        <div className="flex items-center gap-3 shrink-0">
-          <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-600 text-sm font-black text-white shadow-sm font-mono">
-            👑
+    <div className="h-screen max-h-screen overflow-hidden bg-[#F4F0E8] font-sans text-stone-900 flex flex-col">
+      {/* Top Navbar (2-tier compact layout prevents tab clipping on 1280px–1440px laptop screens) */}
+      <header className="flex-shrink-0 z-30 border-b border-[#0a3810] bg-[#0d4715] text-white shadow-sm">
+        <div className="mx-auto flex max-w-7xl items-center justify-between gap-3 px-6 py-2.5">
+          <div className="flex items-center gap-3 shrink-0">
+            <BrandLogo variant="white" className="h-9 w-auto object-contain" />
+            <div className="border-l border-white/25 pl-3">
+              <div className="text-xs font-black uppercase tracking-wider text-white leading-none">
+                Back-Office
+              </div>
+            </div>
           </div>
-          <div>
-            <h1 className="text-base font-black tracking-tight text-stone-900 leading-none">
-              KONCOKU BACK-OFFICE
-            </h1>
-            <span className="text-[11px] font-medium text-stone-600">
-              Audit Laba, Promo, CRM, Inventori &amp; Kasir
-            </span>
+
+          {/* User Info & Compact Cashier Action */}
+          <div className="flex items-center gap-3 shrink-0">
+            <button
+              type="button"
+              onClick={navigateToPos}
+              title="Buka Layar Kasir"
+              aria-label="Buka Layar Kasir"
+              className="whitespace-nowrap rounded-xl border border-white/25 bg-white/10 px-3 py-1.5 text-xs font-bold text-white hover:bg-white/20 transition-all flex items-center gap-1.5"
+            >
+              <span>Layar Kasir</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => selectAdminTab('PROFILE')}
+              title="Buka Profil Owner"
+              className="text-right border-l border-white/25 pl-3 hover:opacity-85 transition-opacity"
+            >
+              <div className="text-xs font-bold text-white">
+                {user?.username || user?.name || 'owner'}
+              </div>
+              <div className="text-[10px] text-white/80 font-mono font-semibold">
+                {user?.role || 'OWNER'}
+              </div>
+            </button>
+
+            <button
+              type="button"
+              onClick={logout}
+              title="Keluar"
+              className="rounded-xl border border-white/25 bg-white/10 p-2 text-white hover:bg-white/20"
+            >
+              <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
+                <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
+              </svg>
+            </button>
           </div>
         </div>
 
-        {/* Single-row Horizontal Scrollable Accessible Tablist */}
-        <nav
-          role="tablist"
-          aria-label="Menu Back-Office Owner"
-          onKeyDown={handleTabListKeyDown}
-          className="tablist-scroll-row order-3 lg:order-2 w-full lg:w-auto max-w-full items-center gap-1 rounded-2xl bg-stone-100 p-1 border border-stone-200 text-xs font-bold"
-        >
-          {OWNER_TABS.map((tab) => {
-            const selected = activeTab === tab.id;
-            return (
-              <button
-                key={tab.id}
-                ref={(el) => {
-                  tabButtonRefs.current[tab.id] = el;
-                }}
-                id={`owner-tab-${tab.id.toLowerCase()}`}
-                type="button"
-                role="tab"
-                aria-selected={selected}
-                aria-controls={`owner-panel-${tab.id.toLowerCase()}`}
-                tabIndex={selected ? 0 : -1}
-                data-testid={tab.testId}
-                onClick={() => selectAdminTab(tab.id)}
-                className={`relative flex-none whitespace-nowrap rounded-xl px-3.5 py-2 transition-colors ${
-                  selected
-                    ? 'bg-white text-stone-900 shadow-sm after:content-[""] after:absolute after:inset-x-3 after:bottom-0.5 after:border-b-2 after:border-amber-600'
-                    : 'text-stone-600 hover:text-stone-900'
-                }`}
-              >
-                {tab.label}
-              </button>
-            );
-          })}
-        </nav>
-
-        {/* User Info & Actions */}
-        <div className="flex items-center gap-3 order-2 lg:order-3 shrink-0">
-          <button
-            type="button"
-            onClick={navigateToPos}
-            className="rounded-xl border border-stone-300 bg-white px-3 py-1.5 text-xs font-bold text-stone-700 hover:bg-stone-50 transition-all flex items-center gap-1.5"
+        {/* Dedicated Full-Width Tab Row */}
+        <div className="border-t border-white/15 bg-[#0a3810]/70 px-6 py-1.5">
+          <nav
+            role="tablist"
+            aria-label="Menu Back-Office Owner"
+            onKeyDown={handleTabListKeyDown}
+            className="tablist-scroll-row mx-auto flex max-w-7xl items-center gap-1.5 text-xs font-bold"
           >
-            <span>🖥️</span>
-            <span>Buka Layar Kasir</span>
-          </button>
-
-          <div className="text-right border-l border-stone-200 pl-3">
-            <div className="text-xs font-bold text-stone-900">{user?.name}</div>
-            <div className="text-[10px] text-amber-700 font-mono font-semibold">ROLE: OWNER</div>
-          </div>
-
-          <button
-            type="button"
-            onClick={logout}
-            title="Keluar"
-            className="rounded-xl border border-stone-200 p-2 text-stone-600 hover:bg-stone-50 hover:text-stone-900"
-          >
-            <svg className="h-4 w-4" fill="none" viewBox="0 0 24 24" stroke="currentColor">
-              <path strokeLinecap="round" strokeLinejoin="round" strokeWidth={2} d="M17 16l4-4m0 0l-4-4m4 4H7m6 4v1a3 3 0 01-3 3H6a3 3 0 01-3-3V7a3 3 0 013-3h4a3 3 0 013 3v1" />
-            </svg>
-          </button>
+            {OWNER_TABS.map((tab) => {
+              const selected = activeTab === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  ref={(el) => {
+                    tabButtonRefs.current[tab.id] = el;
+                  }}
+                  id={`owner-tab-${tab.id.toLowerCase()}`}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  aria-controls={`owner-panel-${tab.id.toLowerCase()}`}
+                  tabIndex={selected ? 0 : -1}
+                  data-testid={tab.testId}
+                  onClick={() => selectAdminTab(tab.id)}
+                  className={`relative flex-none whitespace-nowrap rounded-xl px-3.5 py-1.5 transition-colors ${
+                    selected
+                      ? 'bg-white/15 text-white shadow-xs ring-1 ring-white/25 after:content-[""] after:absolute after:inset-x-3 after:bottom-0 after:border-b-2 after:border-[#ed7a32]'
+                      : 'text-white/80 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              );
+            })}
+          </nav>
         </div>
       </header>
 
@@ -694,211 +884,368 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
             className="space-y-6"
             data-testid="owner-reports-section"
           >
-            {/* Filter Date Range Bar */}
-            <div className="flex flex-wrap items-center justify-between gap-4 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
-              <div className="flex items-center gap-3">
-                <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">
-                  Rentang Tanggal:
-                </span>
-                <input
-                  type="date"
-                  value={fromDate}
-                  onChange={(e) => setFromDate(e.target.value)}
-                  className="rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                />
-                <span className="text-xs text-stone-400">s/d</span>
-                <input
-                  type="date"
-                  value={toDate}
-                  onChange={(e) => setToDate(e.target.value)}
-                  className="rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
-                />
-                <button
-                  type="button"
-                  onClick={loadReports}
-                  disabled={isReportsLoading}
-                  className="rounded-xl bg-stone-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-stone-800 transition-all disabled:opacity-50"
+            {/* Unified Global Filter Bar (Controls KPIs, Payment Breakdown, & Analytics Charts) */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white p-4 shadow-sm">
+              <div className="flex flex-wrap items-center gap-3">
+                {/* Period Quick Presets */}
+                <div
+                  role="group"
+                  aria-label="Preset periode laporan"
+                  className="flex items-center rounded-xl border border-stone-200 bg-stone-100 p-0.5 text-xs font-bold"
                 >
-                  {isReportsLoading ? 'Memuat...' : 'Terapkan Filter'}
-                </button>
+                  {(
+                    [
+                      { id: 'WEEKLY', label: '7 Hari' },
+                      { id: 'MONTHLY', label: '28 Hari' },
+                      { id: 'YEARLY', label: '12 Bulan' },
+                    ] as const
+                  ).map((preset) => {
+                    const active = activeDatePreset === preset.id;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        data-testid={`global-preset-${preset.id}`}
+                        aria-pressed={active}
+                        onClick={() => handleSelectDatePreset(preset.id)}
+                        className={`rounded-lg px-2.5 py-1 transition-all ${
+                          active
+                            ? 'bg-[#0d4715] text-white shadow-xs'
+                            : 'text-stone-600 hover:text-stone-900'
+                        }`}
+                      >
+                        {preset.label}
+                      </button>
+                    );
+                  })}
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="text-xs font-bold text-stone-600 uppercase tracking-wider">
+                    Rentang:
+                  </span>
+                  <input
+                    type="date"
+                    aria-label="Tanggal mulai laporan"
+                    value={fromDate}
+                    onChange={(e) => {
+                      setActiveDatePreset('CUSTOM');
+                      setFromDate(e.target.value);
+                    }}
+                    className="rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  />
+                  <span className="text-xs text-stone-400">s/d</span>
+                  <input
+                    type="date"
+                    aria-label="Tanggal akhir laporan"
+                    value={toDate}
+                    onChange={(e) => {
+                      setActiveDatePreset('CUSTOM');
+                      setToDate(e.target.value);
+                    }}
+                    className="rounded-xl border border-stone-300 px-3 py-1.5 text-xs font-medium text-stone-800 focus:outline-none focus:ring-2 focus:ring-amber-500/20"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => {
+                      void loadReports();
+                      void loadAnalytics(
+                        analyticsFilters,
+                        { fromDate, toDate },
+                        selectedPaymentMethod
+                      );
+                    }}
+                    disabled={isReportsLoading}
+                    className="rounded-xl bg-stone-900 px-4 py-1.5 text-xs font-bold text-white hover:bg-stone-800 transition-all disabled:opacity-50"
+                  >
+                    {isReportsLoading ? 'Memuat...' : 'Terapkan Filter'}
+                  </button>
+                </div>
               </div>
 
-              <div className="flex flex-wrap items-center gap-3">
-                <div className="text-xs text-stone-600 font-mono">
-                  Status: Hanya menghitung transaksi <span className="font-bold text-emerald-600">COMPLETED</span> (Void dikecualikan)
-                </div>
+              <div className="ml-auto flex shrink-0 items-center">
                 <RawExportPanel fromDate={fromDate} toDate={toDate} />
               </div>
             </div>
 
-            {/* Metric Cards Grid */}
-            <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-4">
-              {/* Omzet Kotor */}
-              <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-bold text-stone-600 uppercase tracking-wider">
-                  <span>Total Omzet Kotor</span>
-                  <span className="rounded-full bg-emerald-50 px-2 py-0.5 text-emerald-700 text-[10px]">
-                    {summary?.total_transactions || 0} Trx
-                  </span>
-                </div>
-                <div className="mt-3 text-2xl font-black text-stone-900">
-                  {formatRupiah(summary?.total_omzet || 0)}
-                </div>
-                <div className="mt-1 text-[11px] text-stone-600">
-                  Total pemasukan penjualan lunas
-                </div>
-              </div>
+            {/* Hero Financial Summary Row (Omzet -> Pengeluaran Total -> Hero Net Margin) */}
+            {(() => {
+              const totalOmzet = summary?.total_omzet || 0;
+              const totalCost = summary?.total_cost || 0;
+              const grossProfit = summary?.gross_profit || 0;
+              const totalExpenses = summary?.total_expenses || 0;
+              const totalCombinedOutflow = totalCost + totalExpenses;
+              const netMarginValue = summary?.net_margin ?? grossProfit - totalExpenses;
+              const grossMarginPct = totalOmzet > 0 ? Math.round((grossProfit / totalOmzet) * 100) : 0;
+              const netMarginPct = totalOmzet > 0 ? Math.round((netMarginValue / totalOmzet) * 100) : 0;
 
-              {/* Total HPP */}
-              <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-bold text-stone-600 uppercase tracking-wider">
-                  <span>Total HPP (Modal)</span>
-                  <span className="rounded-full bg-stone-100 px-2 py-0.5 text-stone-700 text-[10px]">
-                    Cost Basis
-                  </span>
-                </div>
-                <div className="mt-3 text-2xl font-black text-stone-800">
-                  {formatRupiah(summary?.total_cost || 0)}
-                </div>
-                <div className="mt-1 text-[11px] text-stone-600">
-                  Total harga pokok bahan & produk
-                </div>
-              </div>
+              const prev = summary?.previous_period;
+              const omzetDelta = formatPeriodDeltaBadge(totalOmzet, prev?.total_omzet);
+              const outflowDelta = formatPeriodDeltaBadge(
+                totalCombinedOutflow,
+                prev ? prev.total_cost + prev.total_expenses : undefined,
+                true
+              );
+              const netMarginDelta = formatPeriodDeltaBadge(netMarginValue, prev?.net_margin);
 
-              {/* Laba Bersih / Margin */}
-              <div className="rounded-3xl border border-emerald-200 bg-emerald-50/50 p-5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-bold text-emerald-800 uppercase tracking-wider">
-                  <span>Laba Kotor (Margin)</span>
-                  <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-emerald-800 text-[10px] font-mono">
-                    {summary?.total_omzet
-                      ? `${Math.round((summary.gross_profit / summary.total_omzet) * 100)}%`
-                      : '0%'}
-                  </span>
-                </div>
-                <div className="mt-3 text-2xl font-black text-emerald-700">
-                  {formatRupiah(summary?.gross_profit || 0)}
-                </div>
-                <div className="mt-1 text-[11px] text-emerald-600">
-                  Omzet dikurangi HPP (Net Gross)
-                </div>
-              </div>
+              const voidCount = summary?.total_void_transactions || 0;
+              const voidAmount = summary?.total_void_amount || 0;
 
-              {/* Total Void */}
-              <div className="rounded-3xl border border-rose-200 bg-rose-50/50 p-5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-bold text-rose-800 uppercase tracking-wider">
-                  <span>Struk Dibatalkan (Void)</span>
-                  <span className="rounded-full bg-rose-100 px-2 py-0.5 text-rose-800 text-[10px]">
-                    Audit Log
-                  </span>
-                </div>
-                <div className="mt-3 text-2xl font-black text-rose-700">
-                  {summary?.total_void_transactions || 0} <span className="text-sm font-semibold">Struk</span>
-                </div>
-                <div className="mt-1 text-[11px] text-rose-600">
-                  Nilai: {formatRupiah(summary?.total_void_amount || 0)} (dikeluarkan dari laba)
-                </div>
-              </div>
-            </div>
+              return (
+                <div className="space-y-4">
+                  {/* Primary 3-Card Bento Row */}
+                  <div className="grid grid-cols-1 lg:grid-cols-3 gap-4 items-stretch">
+                    {/* 1. Total Omzet Kotor */}
+                    <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-stone-600 uppercase tracking-wider">
+                          <span>Total Omzet Kotor</span>
+                          <span className="rounded-full bg-stone-100 px-2.5 py-0.5 text-stone-700 text-[10px] font-mono">
+                            {summary?.total_transactions || 0} Trx
+                          </span>
+                        </div>
+                        <div className="mt-3 text-2xl font-black text-stone-900 tabular-nums">
+                          {formatRupiah(totalOmzet)}
+                        </div>
+                      </div>
+                      {omzetDelta && (
+                        <div className="mt-3 flex justify-end">
+                          <span
+                            data-testid="omzet-period-delta"
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${omzetDelta.className}`}
+                          >
+                            {omzetDelta.text}
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
-            {/* Stage 8 Net Financial Summary Cards (Belanja Mendadak & Net Margin) */}
-            <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-              <div className="rounded-3xl border border-amber-200 bg-amber-50/40 p-5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-bold text-amber-800 uppercase tracking-wider">
-                  <span>Belanja Mendadak (Expenses)</span>
-                  <span className="rounded-full bg-amber-100 px-2 py-0.5 text-amber-800 text-[10px]">
-                    Shift &amp; Owner
-                  </span>
-                </div>
-                <div className="mt-2 text-2xl font-black text-amber-800">
-                  {formatRupiah(summary?.total_expenses || 0)}
-                </div>
-                <div className="mt-1 text-[11px] text-amber-700">
-                  Total pengeluaran operasional tercatat pada periode terpilih
-                </div>
-              </div>
+                    {/* 2. Total Pengeluaran (HPP + Belanja Mendadak) */}
+                    <div className="rounded-3xl border border-rose-200/80 bg-white p-5 shadow-sm flex flex-col justify-between">
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-xs font-bold text-stone-700 uppercase tracking-wider">
+                          <span>Total Pengeluaran</span>
+                          <span className="rounded-full bg-rose-50 px-2.5 py-0.5 text-rose-700 text-[10px] font-mono">
+                            HPP + Mendadak
+                          </span>
+                        </div>
+                        <div className="mt-3 text-2xl font-black text-rose-700 tabular-nums">
+                          {formatRupiah(totalCombinedOutflow)}
+                        </div>
+                        <div className="mt-2.5 flex flex-wrap gap-1.5 text-[11px]">
+                          <span className="rounded-lg bg-stone-100 px-2 py-1 font-medium text-stone-700 tabular-nums">
+                            Total HPP (Modal): <strong className="font-mono text-stone-900">{formatRupiah(totalCost)}</strong>
+                          </span>
+                          <span className="rounded-lg bg-amber-50 border border-amber-200/70 px-2 py-1 font-medium text-amber-900 tabular-nums">
+                            Belanja Mendadak (Expenses): <strong className="font-mono">{formatRupiah(totalExpenses)}</strong>
+                          </span>
+                        </div>
+                      </div>
+                      {outflowDelta && (
+                        <div className="mt-3 flex justify-end">
+                          <span
+                            data-testid="outflow-period-delta"
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${outflowDelta.className}`}
+                          >
+                            {outflowDelta.text}
+                          </span>
+                        </div>
+                      )}
+                    </div>
 
-              <div className="rounded-3xl border border-stone-200 bg-white p-5 shadow-sm">
-                <div className="flex items-center justify-between text-xs font-bold text-stone-700 uppercase tracking-wider">
-                  <span>Net Margin (Laba Bersih)</span>
-                  <span className="rounded-full bg-stone-100 px-2 py-0.5 text-stone-700 text-[10px] font-mono">
-                    Laba Kotor - Expenses
-                  </span>
-                </div>
-                {(() => {
-                  const netMarginValue =
-                    summary?.net_margin ??
-                    ((summary?.gross_profit || 0) - (summary?.total_expenses || 0));
-                  return (
+                    {/* 3. HERO CARD: Net Margin (Laba Bersih) */}
                     <div
-                      className={`mt-2 text-2xl font-black ${
-                        netMarginValue >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                      data-testid="hero-net-margin-card"
+                      className={`rounded-3xl border-2 p-5 shadow-md flex flex-col justify-between ${
+                        netMarginValue >= 0
+                          ? 'border-emerald-500 bg-gradient-to-br from-emerald-50 via-emerald-50/60 to-white'
+                          : 'border-rose-400 bg-gradient-to-br from-rose-50 via-rose-50/60 to-white'
                       }`}
                     >
-                      {formatRupiah(netMarginValue)}
+                      <div>
+                        <div className="flex items-center justify-between gap-2 text-xs font-black uppercase tracking-wider">
+                          <span className={netMarginValue >= 0 ? 'text-emerald-900' : 'text-rose-900'}>
+                            Net Margin (Laba Bersih)
+                          </span>
+                          <span
+                            className={`rounded-full px-2.5 py-0.5 text-[11px] font-mono font-bold ${
+                              netMarginValue >= 0
+                                ? 'bg-emerald-600 text-white'
+                                : 'bg-rose-600 text-white'
+                            }`}
+                          >
+                            {netMarginPct}% Margin
+                          </span>
+                        </div>
+                        <div
+                          className={`mt-3 text-3xl font-black tracking-tight tabular-nums ${
+                            netMarginValue >= 0 ? 'text-emerald-700' : 'text-rose-700'
+                          }`}
+                        >
+                          {formatRupiah(netMarginValue)}
+                        </div>
+                      </div>
+                      {netMarginDelta && (
+                        <div className="mt-3 flex justify-end">
+                          <span
+                            data-testid="net-margin-period-delta"
+                            className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${netMarginDelta.className}`}
+                          >
+                            {netMarginDelta.text}
+                          </span>
+                        </div>
+                      )}
                     </div>
-                  );
-                })()}
-                <div className="mt-1 text-[11px] text-stone-600">
-                  Profit bersih setelah potongan HPP dan belanja operasional
-                </div>
-              </div>
-            </div>
+                  </div>
 
-            {/* Payment Method Breakdown */}
+                  {/* Equation-Driven Profit Waterfall + Compact Void Status */}
+                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-2xl border border-stone-200 bg-white px-4 py-3 shadow-xs text-xs">
+                    <div
+                      data-testid="profit-waterfall-equation"
+                      className="flex flex-wrap items-center gap-2 font-mono text-[11px] text-stone-700 tabular-nums"
+                    >
+                      <span className="rounded-lg bg-stone-100 px-2.5 py-1">
+                        Omzet Kotor <strong className="text-stone-900">{formatRupiah(totalOmzet)}</strong>
+                      </span>
+                      <span className="font-black text-stone-400">−</span>
+                      <span className="rounded-lg bg-stone-100 px-2.5 py-1">
+                        HPP <strong className="text-stone-900">{formatRupiah(totalCost)}</strong>
+                      </span>
+                      <span className="font-black text-stone-400">=</span>
+                      <span className="rounded-lg border border-emerald-200 bg-emerald-50/70 px-2.5 py-1 text-emerald-900">
+                        Laba Kotor (Margin) <strong>{formatRupiah(grossProfit)}</strong> ({grossMarginPct}%)
+                      </span>
+                      <span className="font-black text-stone-400">−</span>
+                      <span className="rounded-lg border border-amber-200 bg-amber-50/70 px-2.5 py-1 text-amber-900">
+                        Belanja Mendadak <strong>{formatRupiah(totalExpenses)}</strong>
+                      </span>
+                      <span className="font-black text-stone-400">=</span>
+                      <span
+                        className={`rounded-lg px-2.5 py-1 font-bold ${
+                          netMarginValue >= 0
+                            ? 'bg-emerald-600 text-white'
+                            : 'bg-rose-600 text-white'
+                        }`}
+                      >
+                        Net Margin {formatRupiah(netMarginValue)}
+                      </span>
+                    </div>
+
+                    {/* Compact Void Audit Pill / Alert */}
+                    <div
+                      data-testid="void-audit-badge"
+                      className={`flex items-center gap-2 rounded-xl border px-3 py-1.5 text-[11px] font-semibold tabular-nums ${
+                        voidCount > 0
+                          ? 'border-rose-200 bg-rose-50 text-rose-800'
+                          : 'border-stone-200 bg-stone-50 text-stone-600'
+                      }`}
+                    >
+                      <span>{voidCount > 0 ? '⚠️' : '✓'}</span>
+                      <span>
+                        Struk Dibatalkan (Void):{' '}
+                        <strong className="font-mono">{voidCount} Struk</strong> • Nilai:{' '}
+                        <strong className="font-mono">{formatRupiah(voidAmount)}</strong>
+                      </span>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
+
+            {/* Interactive Payment Method Breakdown (Click to Cross-Filter Charts) */}
             <div className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
-              <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
-                Rincian Per Metode Pembayaran
-              </h2>
-              <div className="mt-4 grid grid-cols-1 md:grid-cols-3 gap-4">
-                {/* CASH */}
-                <div className="rounded-2xl border border-stone-100 bg-stone-50 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-stone-700">💵 TUNAI (CASH)</span>
-                    <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700 font-mono">
-                      {summary?.payment_breakdown.CASH.count || 0} Trx
-                    </span>
-                  </div>
-                  <div className="mt-2 text-xl font-black text-stone-900">
-                    {formatRupiah(summary?.payment_breakdown.CASH.total || 0)}
-                  </div>
-                </div>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
+                  Rincian Per Metode Pembayaran
+                </h2>
+                {selectedPaymentMethod !== 'ALL' && (
+                  <button
+                    type="button"
+                    onClick={() => setSelectedPaymentMethod('ALL')}
+                    className="rounded-full border border-amber-300 bg-amber-50 px-3 py-1 text-[11px] font-bold text-amber-900 hover:bg-amber-100"
+                  >
+                    Tampilkan Semua Metode ×
+                  </button>
+                )}
+              </div>
 
-                {/* QRIS */}
-                <div className="rounded-2xl border border-stone-100 bg-stone-50 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-stone-700">📱 QRIS</span>
-                    <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700 font-mono">
-                      {summary?.payment_breakdown.QRIS.count || 0} Trx
-                    </span>
-                  </div>
-                  <div className="mt-2 text-xl font-black text-stone-900">
-                    {formatRupiah(summary?.payment_breakdown.QRIS.total || 0)}
-                  </div>
-                </div>
+              <div className="mt-4 grid grid-cols-1 md:grid-cols-4 gap-4">
+                {(
+                  [
+                    {
+                      method: 'CASH' as const,
+                      label: '💵 TUNAI (CASH)',
+                      data: summary?.payment_breakdown.CASH,
+                    },
+                    {
+                      method: 'QRIS' as const,
+                      label: '📱 QRIS',
+                      data: summary?.payment_breakdown.QRIS,
+                    },
+                    {
+                      method: 'TRANSFER' as const,
+                      label: '🏦 TRANSFER BANK',
+                      data: summary?.payment_breakdown.TRANSFER,
+                    },
+                    {
+                      method: 'TEMPO' as const,
+                      label: '🕒 TEMPO (PIUTANG)',
+                      data: summary?.payment_breakdown.TEMPO,
+                    },
+                  ] as const
+                ).map((pm) => {
+                  const isActive = selectedPaymentMethod === pm.method;
+                  const totalMethod = pm.data?.total || 0;
+                  const sharePct =
+                    summary?.total_omzet && summary.total_omzet > 0
+                      ? Math.round((totalMethod / summary.total_omzet) * 100)
+                      : 0;
 
-                {/* TRANSFER */}
-                <div className="rounded-2xl border border-stone-100 bg-stone-50 p-4">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-bold text-stone-700">🏦 TRANSFER BANK</span>
-                    <span className="rounded-full bg-stone-200 px-2 py-0.5 text-[10px] font-bold text-stone-700 font-mono">
-                      {summary?.payment_breakdown.TRANSFER.count || 0} Trx
-                    </span>
-                  </div>
-                  <div className="mt-2 text-xl font-black text-stone-900">
-                    {formatRupiah(summary?.payment_breakdown.TRANSFER.total || 0)}
-                  </div>
-                </div>
+                  return (
+                    <button
+                      key={pm.method}
+                      type="button"
+                      data-testid={`payment-filter-${pm.method}`}
+                      aria-pressed={isActive}
+                      onClick={() => handleTogglePaymentMethodFilter(pm.method)}
+                      className={`rounded-2xl border p-4 text-left transition-all ${
+                        isActive
+                          ? 'border-amber-500 bg-amber-50/70 ring-2 ring-amber-400/40 shadow-sm'
+                          : 'border-stone-200 bg-stone-50 hover:border-stone-300 hover:bg-white'
+                      }`}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-xs font-bold text-stone-700">{pm.label}</span>
+                        <span
+                          className={`rounded-full px-2 py-0.5 text-[10px] font-bold font-mono ${
+                            isActive
+                              ? 'bg-amber-600 text-white'
+                              : 'bg-stone-200 text-stone-700'
+                          }`}
+                        >
+                          {pm.data?.count || 0} Trx • {sharePct}%
+                        </span>
+                      </div>
+                      <div className="mt-2 text-xl font-black text-stone-900 tabular-nums">
+                        {formatRupiah(totalMethod)}
+                      </div>
+                    </button>
+                  );
+                })}
               </div>
             </div>
 
-            {/* Stage 8 & 10 Reactive Visual Analytics (Mingguan [Default] / Bulanan / Tahunan) */}
+            {/* Unified Visual Analytics (Synced to Global Date Range & Cross-Filters) */}
             <AnalyticsChartsPanel
               analytics={analytics}
               filters={analyticsFilters}
               products={products}
               isLoading={isAnalyticsLoading}
               error={analyticsError}
-              onChangeFilters={setAnalyticsFilters}
+              onChangeFilters={handleChangeAnalyticsFilters}
+              paymentMethod={selectedPaymentMethod}
+              onClearPaymentMethod={() => setSelectedPaymentMethod('ALL')}
+              dateRangeLabel={`${fromDate} s/d ${toDate}`}
             />
           </div>
         )}
@@ -1023,7 +1370,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                               <span
                                 className={`rounded-full px-2 py-0.5 text-[10px] font-bold ${
                                   p.inventory_type === 'TRACKED_STOCK'
-                                    ? 'bg-blue-50 text-blue-700 border border-blue-200'
+                                    ? 'bg-coffee-100 text-coffee-800 border border-coffee-300'
                                     : 'bg-stone-100 text-stone-600'
                                 }`}
                               >
@@ -1053,7 +1400,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                                       : 'text-stone-800'
                                   }`}
                                 >
-                                  {p.stock_qty} {p.unit}
+                                  {p.stock_qty} {formatStockUnit(p.unit)}
                                 </span>
                               ) : (
                                 <span className="text-stone-400 font-mono">-</span>
@@ -1065,14 +1412,15 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                               <button
                                 type="button"
                                 data-testid={`toggle-availability-${p.id}`}
-                                onClick={() => handleToggleAvailability(p)}
-                                className={`rounded-full px-3 py-1 text-[11px] font-bold shadow-sm transition-all active:scale-95 ${
+                                disabled={Boolean(togglingProductIds[p.id])}
+                                onClick={() => void handleToggleAvailability(p)}
+                                className={`rounded-full px-3 py-1 text-[11px] font-bold shadow-sm transition-all active:scale-95 disabled:opacity-50 ${
                                   isReady
                                     ? 'bg-emerald-600 text-white hover:bg-emerald-700'
                                     : 'bg-rose-600 text-white hover:bg-rose-700'
                                 }`}
                               >
-                                {isReady ? '✓ Ready' : '✕ Habis'}
+                                {togglingProductIds[p.id] ? '...' : isReady ? '✓ Ready' : '✕ Habis'}
                               </button>
                             </td>
 
@@ -1112,21 +1460,15 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
               {/* Form Penyesuaian Stok (Restock / Opname) */}
               <div className="lg:col-span-1 rounded-3xl border border-stone-200 bg-white p-6 shadow-sm">
-                <div className="flex items-center gap-2">
-                  <span className="text-lg">⚖️</span>
-                  <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
-                    Form Mutasi & Opname
-                  </h2>
-                </div>
-                <p className="mt-1 text-xs text-stone-600">
-                  Perbarui stok fisik biji kopi, alat, atau bahan baku secara atomik ke buku besar.
-                </p>
+                <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
+                  Form Mutasi &amp; Opname
+                </h2>
 
                 <form onSubmit={handleInventoryAdjustSubmit} className="mt-5 space-y-4 text-xs">
                   {/* Select Product */}
                   <div>
                     <label htmlFor="adjust-product-select" className="block font-bold text-stone-700 uppercase tracking-wider">
-                      Pilih Produk (Tracked Stock)
+                      Pilih Produk
                     </label>
                     <select
                       id="adjust-product-select"
@@ -1137,7 +1479,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                       <option value="">-- Pilih Produk --</option>
                       {trackedStockProducts.map((p) => (
                         <option key={p.id} value={p.id}>
-                          {p.name} (Stok Saat Ini: {p.stock_qty} {p.unit})
+                          {p.name} — Stok: {p.stock_qty} {formatStockUnit(p.unit)}
                         </option>
                       ))}
                     </select>
@@ -1158,18 +1500,18 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                             : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
                         }`}
                       >
-                        ➕ RESTOCK (Tambah)
+                        RESTOCK
                       </button>
                       <button
                         type="button"
                         onClick={() => setAdjustChangeType('OPNAME_ADJUST')}
                         className={`rounded-xl p-2.5 font-bold transition-all border ${
                           adjustChangeType === 'OPNAME_ADJUST'
-                            ? 'bg-purple-50 border-purple-500 text-purple-800'
+                            ? 'bg-coffee-50 border-coffee-600 text-coffee-900'
                             : 'bg-stone-50 border-stone-200 text-stone-600 hover:bg-stone-100'
                         }`}
                       >
-                        📐 OPNAME (Set Fisik)
+                        OPNAME
                       </button>
                     </div>
                   </div>
@@ -1178,8 +1520,8 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                   <div>
                     <label htmlFor="adjust-amount-input" className="block font-bold text-stone-700 uppercase tracking-wider">
                       {adjustChangeType === 'RESTOCK'
-                        ? 'Jumlah Stok Ditambahkan (+)'
-                        : 'Hasil Hitung Fisik Terkini (=)'}
+                        ? 'Jumlah Stok Ditambahkan'
+                        : 'Hasil Hitung Fisik Terkini'}
                     </label>
                     <input
                       id="adjust-amount-input"
@@ -1233,7 +1575,7 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
               <div className="lg:col-span-2 rounded-3xl border border-stone-200 bg-white p-6 shadow-sm overflow-hidden">
                 <div className="flex items-center justify-between pb-3 border-b border-stone-100">
                   <h2 className="text-sm font-black text-stone-900 uppercase tracking-wider">
-                    Riwayat Buku Besar Stok (Append-Only Ledger)
+                    Riwayat Buku Besar Stok
                   </h2>
                   <span className="text-xs text-stone-600 font-mono">20 Entri Terakhir</span>
                 </div>
@@ -1274,10 +1616,10 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                                     log.change_type === 'RESTOCK'
                                       ? 'bg-emerald-50 text-emerald-700 border border-emerald-200'
                                       : log.change_type === 'OPNAME_ADJUST'
-                                      ? 'bg-purple-50 text-purple-700 border border-purple-200'
+                                      ? 'bg-coffee-50 text-coffee-800 border border-coffee-200'
                                       : log.change_type === 'VOID_RETURN'
                                       ? 'bg-amber-50 text-amber-700 border border-amber-200'
-                                      : 'bg-blue-50 text-blue-700'
+                                      : 'bg-stone-100 text-stone-700'
                                   }`}
                                 >
                                   {log.change_type}
@@ -1374,6 +1716,33 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
             />
           </div>
         )}
+
+        {/* ========================================================= */}
+        {/* TAB: PIUTANG (PENJUALAN TEMPO)                            */}
+        {/* ========================================================= */}
+        {activeTab === 'RECEIVABLES' && (
+          <div
+            id="owner-panel-receivables"
+            role="tabpanel"
+            aria-labelledby="owner-tab-receivables"
+            data-testid="owner-receivables-section"
+          >
+            <ReceivablesView />
+          </div>
+        )}
+
+        {/* ========================================================= */}
+        {/* TAB: PROFIL OWNER (READ & UPDATE DATA DIRI SENDIRI)       */}
+        {/* ========================================================= */}
+        {activeTab === 'PROFILE' && (
+          <div
+            id="owner-panel-profile"
+            role="tabpanel"
+            aria-labelledby="owner-tab-profile"
+          >
+            <OwnerProfileTab />
+          </div>
+        )}
       </main>
 
       {/* ========================================================= */}
@@ -1388,8 +1757,9 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
               </h2>
               <button
                 type="button"
+                disabled={isSavingProduct || isUploadingImage}
                 onClick={() => setIsProductModalOpen(false)}
-                className="rounded-lg p-1 text-stone-400 hover:text-stone-700"
+                className="rounded-lg p-1 text-stone-400 hover:text-stone-700 disabled:opacity-40"
               >
                 ✕
               </button>
@@ -1535,8 +1905,9 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
                 <input
                   type="file"
                   accept="image/*"
+                  disabled={isUploadingImage || isSavingProduct}
                   onChange={handleImageFileChange}
-                  className="mt-2 block w-full text-xs text-stone-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:bg-stone-900 file:text-white file:text-xs file:font-bold hover:file:bg-stone-800"
+                  className="mt-2 block w-full text-xs text-stone-600 file:mr-3 file:py-1.5 file:px-3 file:rounded-xl file:border-0 file:bg-stone-900 file:text-white file:text-xs file:font-bold hover:file:bg-stone-800 disabled:opacity-50"
                 />
 
                 {uploadStatus && (
@@ -1568,16 +1939,22 @@ export const OwnerDashboardPage: React.FC<OwnerDashboardPageProps> = ({ initialI
               <div className="flex justify-end gap-2 pt-2 border-t border-stone-100">
                 <button
                   type="button"
+                  disabled={isSavingProduct || isUploadingImage}
                   onClick={() => setIsProductModalOpen(false)}
-                  className="rounded-xl border border-stone-200 px-4 py-2 font-bold text-stone-600 hover:bg-stone-50"
+                  className="rounded-xl border border-stone-200 px-4 py-2 font-bold text-stone-600 hover:bg-stone-50 disabled:opacity-50"
                 >
                   Batal
                 </button>
                 <button
                   type="submit"
-                  className="rounded-xl bg-amber-600 px-5 py-2 font-bold text-white shadow-sm hover:bg-amber-700 transition-all"
+                  disabled={isSavingProduct || isUploadingImage}
+                  className="rounded-xl bg-amber-600 px-5 py-2 font-bold text-white shadow-sm hover:bg-amber-700 transition-all disabled:opacity-50"
                 >
-                  Simpan Produk
+                  {isSavingProduct
+                    ? 'Menyimpan...'
+                    : isUploadingImage
+                      ? 'Mengunggah Foto...'
+                      : 'Simpan Produk'}
                 </button>
               </div>
             </form>

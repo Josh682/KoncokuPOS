@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useId, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react';
 import {
   CreateExpenseSchema,
   generateUUIDv7,
@@ -7,6 +7,7 @@ import {
   type PaymentMethod,
 } from '@koncoku/shared';
 import { posRepository, type IPosRepository } from '../../services/posRepository';
+import { isAbortError } from '../../utils/async';
 import {
   dateStrToWibEndMs,
   dateStrToWibStartMs,
@@ -21,13 +22,13 @@ export interface InventoryExpensesSectionProps {
 }
 
 const EXPENSE_CAT_LABELS: Record<ExpenseCategory, string> = {
-  OPERATIONAL: 'Operasional',
-  SUPPLIES: 'Bahan / Galon / Es',
-  OTHER: 'Lainnya',
+  OPERATIONAL: 'Operasional Toko',
+  SUPPLIES: 'Bahan Baku & Stok',
+  OTHER: 'Keperluan Lainnya',
 };
 
 const PAYMENT_OPTIONS: ReadonlyArray<{ value: PaymentMethod; label: string }> = [
-  { value: 'CASH', label: 'Tunai (Kas)' },
+  { value: 'CASH', label: 'Tunai' },
   { value: 'QRIS', label: 'QRIS' },
   { value: 'TRANSFER', label: 'Transfer' },
 ];
@@ -43,7 +44,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
   const paymentSelectId = useId();
 
   const [description, setDescription] = useState('');
-  const [category, setCategory] = useState<ExpenseCategory>('SUPPLIES');
+  const [category, setCategory] = useState<ExpenseCategory>('OPERATIONAL');
   const [amountRaw, setAmountRaw] = useState('');
   const [paymentMethod, setPaymentMethod] = useState<PaymentMethod>('CASH');
   const [idempotencyKey, setIdempotencyKey] = useState(() => generateUUIDv7());
@@ -61,24 +62,65 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
   const [isLoadingList, setIsLoadingList] = useState(false);
   const [listError, setListError] = useState<string | null>(null);
 
-  const loadExpenses = useCallback(async () => {
-    setIsLoadingList(true);
-    setListError(null);
-    try {
-      const fromMs = dateStrToWibStartMs(fromDate);
-      const toMs = dateStrToWibEndMs(toDate);
-      const res = await repository.getExpenses(fromMs, toMs);
-      setExpenses(res.expenses);
-      setTotalAmount(res.total_amount);
-    } catch (err) {
-      setListError(err instanceof Error ? err.message : 'Gagal memuat riwayat pengeluaran');
-    } finally {
-      setIsLoadingList(false);
-    }
-  }, [fromDate, toDate, repository]);
+  const isMountedRef = useRef(true);
+  const activeControllerRef = useRef<AbortController | null>(null);
+  const loadSeqRef = useRef(0);
 
   useEffect(() => {
-    void loadExpenses();
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      activeControllerRef.current?.abort();
+    };
+  }, []);
+
+  const loadExpenses = useCallback(
+    async (externalSignal?: AbortSignal) => {
+      const seq = ++loadSeqRef.current;
+      activeControllerRef.current?.abort();
+      const controller = new AbortController();
+      activeControllerRef.current = controller;
+
+      const onExternalAbort = () => controller.abort();
+      if (externalSignal) {
+        if (externalSignal.aborted) {
+          controller.abort();
+        } else {
+          externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+        }
+      }
+
+      setIsLoadingList(true);
+      setListError(null);
+      try {
+        const fromMs = dateStrToWibStartMs(fromDate);
+        const toMs = dateStrToWibEndMs(toDate);
+        const res = await repository.getExpenses(fromMs, toMs, controller.signal);
+        if (!isMountedRef.current || controller.signal.aborted || seq !== loadSeqRef.current) return;
+        setExpenses(res.expenses);
+        setTotalAmount(res.total_amount);
+      } catch (err) {
+        if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) return;
+        setListError(err instanceof Error ? err.message : 'Gagal memuat riwayat pengeluaran');
+      } finally {
+        if (externalSignal) {
+          externalSignal.removeEventListener('abort', onExternalAbort);
+        }
+        if (activeControllerRef.current === controller) {
+          activeControllerRef.current = null;
+        }
+        if (isMountedRef.current && seq === loadSeqRef.current) {
+          setIsLoadingList(false);
+        }
+      }
+    },
+    [fromDate, toDate, repository]
+  );
+
+  useEffect(() => {
+    const controller = new AbortController();
+    void loadExpenses(controller.signal);
+    return () => controller.abort();
   }, [loadExpenses]);
 
   const parsedAmount = useMemo(() => {
@@ -90,6 +132,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isSubmitting) return;
     setFormError(null);
     setFormSuccess(null);
 
@@ -110,6 +153,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
     setIsSubmitting(true);
     try {
       const created = await repository.createExpense(parsed.data);
+      if (!isMountedRef.current) return;
       setExpenses((prev) => [created, ...prev]);
       setTotalAmount((prev) => prev + created.amount);
       setDescription('');
@@ -120,9 +164,12 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
       );
       await onExpenseCreated?.();
     } catch (err) {
+      if (!isMountedRef.current) return;
       setFormError(err instanceof Error ? err.message : 'Gagal mencatat pengeluaran');
     } finally {
-      setIsSubmitting(false);
+      if (isMountedRef.current) {
+        setIsSubmitting(false);
+      }
     }
   };
 
@@ -132,15 +179,9 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
       className="rounded-3xl border border-stone-200 bg-white p-6 shadow-sm space-y-5 owner-panel-containment"
     >
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-stone-100 pb-4">
-        <div>
-          <h2 id={headingId} className="text-sm font-black text-stone-900 uppercase tracking-wider">
-            💸 Sub-Panel: Belanja &amp; Pengeluaran Mendadak (Expenses)
-          </h2>
-          <p className="mt-0.5 text-xs text-stone-600">
-            Catat pengeluaran mendadak (galon, es batu, bahan baku darurat) dari Back-Office dan
-            audit seluruh catatan belanja kasir &amp; owner.
-          </p>
-        </div>
+        <h2 id={headingId} className="text-sm font-black text-stone-900 uppercase tracking-wider">
+          Belanja &amp; Pengeluaran Mendadak
+        </h2>
 
         <div className="rounded-2xl border border-rose-200 bg-rose-50 px-4 py-2 text-right">
           <div className="text-[10px] font-bold text-rose-700 uppercase">Total Periode Dipilih</div>
@@ -209,7 +250,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
 
           <div>
             <label htmlFor={amountInputId} className="block font-bold text-stone-700 uppercase">
-              Nominal Pengeluaran (Rp) *
+              Nominal Pengeluaran *
             </label>
             <input
               id={amountInputId}
@@ -296,7 +337,7 @@ export const InventoryExpensesSection: React.FC<InventoryExpensesSectionProps> =
             <table className="w-full min-w-[540px] border-collapse text-left text-xs">
               <thead className="sticky top-0 z-10 bg-stone-50 border-b border-stone-200">
                 <tr className="font-bold text-stone-600 uppercase">
-                  <th scope="col" className="py-2.5 px-3 bg-stone-50">Waktu (WIB)</th>
+                  <th scope="col" className="py-2.5 px-3 bg-stone-50">Waktu</th>
                   <th scope="col" className="py-2.5 px-3 bg-stone-50">Keterangan</th>
                   <th scope="col" className="py-2.5 px-3 bg-stone-50">Kategori / Kas</th>
                   <th scope="col" className="py-2.5 px-3 bg-stone-50">Pencatat</th>

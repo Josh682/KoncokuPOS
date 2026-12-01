@@ -17,6 +17,7 @@ import {
   generateUUIDv7,
   normalizeIndonesianPhone,
   formatCustomizationNotes,
+  isValidIsoDateString,
   QrisReferenceSchema,
   resolveBestProductDiscount,
   resolveBestCartDiscount,
@@ -68,6 +69,9 @@ export interface CartState {
   paymentMethod: PaymentMethod;
   cashReceived: number; // Integer Rupiah
   paymentReference: string; // Last 4 digits (QRIS) or Sender Note (TRANSFER)
+  isTempo: boolean; // Separated Tempo toggle (KOMPENI only)
+  downPaymentAmount: number; // Optional DP / partial payment when isTempo === true
+  dueDate: string; // YYYY-MM-DD (WIB), required when isTempo === true
 
   // Checkout Status & Modals
   isSubmitting: boolean;
@@ -85,6 +89,8 @@ export interface CartState {
   getChangeAmount: () => number;
   isCashSufficient: () => boolean;
   isQrisReferenceValid: () => boolean;
+  isTempoDueDateValid: () => boolean;
+  isDownPaymentValid: () => boolean;
   isPaymentValid: () => boolean;
   canCheckout: () => boolean;
 
@@ -114,6 +120,9 @@ export interface CartState {
   setPaymentMethod: (method: PaymentMethod) => void;
   setCashReceived: (amount: number) => void;
   setPaymentReference: (ref: string) => void;
+  setIsTempo: (isTempo: boolean) => void;
+  setDownPaymentAmount: (amount: number) => void;
+  setDueDate: (dueDate: string) => void;
   setConfirmationOpen: (open: boolean) => void;
 
   clearCart: () => void;
@@ -181,6 +190,9 @@ export const useCartStore = create<CartState>((set, get) => ({
   paymentMethod: 'CASH',
   cashReceived: 0,
   paymentReference: '',
+  isTempo: false,
+  downPaymentAmount: 0,
+  dueDate: '',
   isSubmitting: false,
   isConfirmationOpen: false,
   lastReceipt: null,
@@ -233,36 +245,65 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   getChangeAmount: () => {
-    const { paymentMethod, cashReceived, getTotalAmount } = get();
-    if (paymentMethod !== 'CASH') return 0;
+    const { paymentMethod, cashReceived, isTempo, getTotalAmount } = get();
+    if (paymentMethod !== 'CASH' || isTempo) return 0;
     const total = getTotalAmount();
     return cashReceived >= total ? cashReceived - total : 0;
   },
 
   isCashSufficient: () => {
-    const { paymentMethod, cashReceived, getTotalAmount } = get();
-    if (paymentMethod !== 'CASH') return true;
+    const { paymentMethod, cashReceived, isTempo, getTotalAmount } = get();
+    if (paymentMethod !== 'CASH' || isTempo) return true;
     return cashReceived >= getTotalAmount();
   },
 
   isQrisReferenceValid: () => {
-    const { paymentMethod, paymentReference } = get();
+    const { paymentMethod, paymentReference, isTempo, downPaymentAmount } = get();
     if (paymentMethod !== 'QRIS') return true;
+    if (isTempo && downPaymentAmount <= 0) return true;
     return QrisReferenceSchema.safeParse(paymentReference).success;
   },
 
+  isTempoDueDateValid: () => {
+    const { isTempo, paymentMethod, dueDate } = get();
+    if (!isTempo && paymentMethod !== 'TEMPO') return true;
+    return Boolean(dueDate && isValidIsoDateString(dueDate));
+  },
+
+  isDownPaymentValid: () => {
+    const { isTempo, downPaymentAmount, getTotalAmount } = get();
+    if (!isTempo) return true;
+    const total = getTotalAmount();
+    return downPaymentAmount >= 0 && (total === 0 ? downPaymentAmount === 0 : downPaymentAmount < total);
+  },
+
   isPaymentValid: () => {
-    return get().isCashSufficient() && get().isQrisReferenceValid();
+    return (
+      get().isCashSufficient() &&
+      get().isQrisReferenceValid() &&
+      get().isTempoDueDateValid() &&
+      get().isDownPaymentValid()
+    );
   },
 
   canCheckout: () => {
-    const { items, isSubmitting, isCashSufficient, isQrisReferenceValid, customerName } = get();
+    const {
+      items,
+      isSubmitting,
+      isCashSufficient,
+      isQrisReferenceValid,
+      isTempoDueDateValid,
+      isDownPaymentValid,
+      customerName,
+    } = get();
     return (
       items.length > 0 &&
       customerName.trim().length > 0 &&
       !isSubmitting &&
       isCashSufficient() &&
-      isQrisReferenceValid()
+      isQrisReferenceValid() &&
+      isTempoDueDateValid() &&
+      isDownPaymentValid()
     );
   },
 
@@ -553,7 +594,21 @@ export const useCartStore = create<CartState>((set, get) => ({
   },
 
   setCustomerMembership: (membership: MembershipType) => {
-    set({ customerMembership: membership });
+    if (membership === 'KONCO') {
+      set({
+        customerMembership: membership,
+        isTempo: false,
+        downPaymentAmount: 0,
+        dueDate: '',
+        error: null,
+      });
+    } else {
+      set({
+        customerMembership: membership,
+        orderType: 'DINE_IN',
+        error: null,
+      });
+    }
   },
 
   setDiscounts: (discounts: LocalDiscount[]) => {
@@ -599,6 +654,26 @@ export const useCartStore = create<CartState>((set, get) => ({
     set({ paymentReference: ref, error: null });
   },
 
+  setIsTempo: (enabled: boolean) => {
+    const { customerMembership } = get();
+    if (enabled && customerMembership !== 'KOMPENI') {
+      return;
+    }
+    if (!enabled) {
+      set({ isTempo: false, downPaymentAmount: 0, dueDate: '', error: null });
+    } else {
+      set({ isTempo: true, error: null });
+    }
+  },
+
+  setDownPaymentAmount: (amount: number) => {
+    set({ downPaymentAmount: Math.max(0, Math.round(amount)), error: null });
+  },
+
+  setDueDate: (dueDate: string) => {
+    set({ dueDate, error: null });
+  },
+
   setConfirmationOpen: (open: boolean) => {
     set({ isConfirmationOpen: open });
   },
@@ -620,6 +695,9 @@ export const useCartStore = create<CartState>((set, get) => ({
       paymentMethod: 'CASH',
       cashReceived: 0,
       paymentReference: '',
+      isTempo: false,
+      downPaymentAmount: 0,
+      dueDate: '',
       isSubmitting: false,
       isConfirmationOpen: false,
       error: null,
@@ -659,8 +737,11 @@ export const useCartStore = create<CartState>((set, get) => ({
       throw err;
     }
 
+    const isTempoTx = state.isTempo || state.paymentMethod === 'TEMPO';
+    const dpAmount = isTempoTx ? Math.round(state.downPaymentAmount) : 0;
+
     let validatedQrisRef: string | undefined;
-    if (state.paymentMethod === 'QRIS') {
+    if (state.paymentMethod === 'QRIS' && (!isTempoTx || dpAmount > 0)) {
       const qrisParsed = QrisReferenceSchema.safeParse(state.paymentReference);
       if (!qrisParsed.success) {
         const msg =
@@ -674,7 +755,29 @@ export const useCartStore = create<CartState>((set, get) => ({
 
     const totalAmount = state.getTotalAmount();
 
-    if (state.paymentMethod === 'CASH' && state.cashReceived < totalAmount) {
+    if (isTempoTx) {
+      if (state.customerMembership !== 'KOMPENI') {
+        const err = new Error('Penjualan tempo hanya tersedia untuk pelanggan Kompeni');
+        set({ error: err.message });
+        throw err;
+      }
+      if (!isValidIsoDateString(state.dueDate)) {
+        const err = new Error('Tanggal jatuh tempo wajib diisi untuk penjualan tempo');
+        set({ error: err.message });
+        throw err;
+      }
+      if ((totalAmount === 0 && dpAmount > 0) || (totalAmount > 0 && dpAmount >= totalAmount)) {
+        const err = new Error(
+          totalAmount === 0
+            ? 'Total tagihan Rp 0 tidak dapat disertai uang muka / DP'
+            : 'Uang muka harus lebih kecil dari total tagihan; nonaktifkan Tempo untuk pembayaran penuh'
+        );
+        set({ error: err.message });
+        throw err;
+      }
+    }
+
+    if (!isTempoTx && state.paymentMethod === 'CASH' && state.cashReceived < totalAmount) {
       const err = new Error(
         `Uang tunai kurang (Total: Rp ${totalAmount.toLocaleString('id-ID')}, Diterima: Rp ${state.cashReceived.toLocaleString('id-ID')})`
       );
@@ -691,12 +794,18 @@ export const useCartStore = create<CartState>((set, get) => ({
       order_type: state.orderType,
       payment_method: state.paymentMethod,
       payment_reference:
-        state.paymentMethod === 'QRIS'
-          ? validatedQrisRef
-          : state.paymentReference
-            ? state.paymentReference.trim()
-            : undefined,
-      cash_received: state.paymentMethod === 'CASH' ? state.cashReceived : undefined,
+        isTempoTx && dpAmount === 0
+          ? undefined
+          : state.paymentMethod === 'QRIS'
+            ? validatedQrisRef
+            : state.paymentReference
+              ? state.paymentReference.trim()
+              : undefined,
+      is_tempo: isTempoTx ? true : undefined,
+      down_payment_amount: isTempoTx ? dpAmount : undefined,
+      due_date: isTempoTx ? state.dueDate : undefined,
+      cash_received:
+        !isTempoTx && state.paymentMethod === 'CASH' ? state.cashReceived : undefined,
       discount_id: cartResolution.discount?.id ?? null,
       customer: {
         name: trimmedCustomerName,
@@ -737,6 +846,9 @@ export const useCartStore = create<CartState>((set, get) => ({
         paymentMethod: 'CASH',
         cashReceived: 0,
         paymentReference: '',
+        isTempo: false,
+        downPaymentAmount: 0,
+        dueDate: '',
         isSubmitting: false,
         lastReceipt: receipt,
         error: null,

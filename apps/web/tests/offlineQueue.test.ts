@@ -217,4 +217,91 @@ describe('Stage 5 — Offline Transaction Queue & Idempotent Flusher', () => {
     expect(failedItem?.status).toBe('FAILED_CONFLICT');
     expect(failedItem?.error_message).toContain('Stok tidak mencukupi');
   });
+
+  it('preserves pending offline tracked-stock deductions across 200 OK catalog sync, recovers stale SYNCING items, and serializes concurrent flush calls', async () => {
+    const staleKey = '01931000-0000-7000-8000-000000000066';
+    await db.offline_tx_queue.put({
+      idempotency_key: staleKey,
+      payload: {
+        idempotency_key: staleKey,
+        payment_method: 'CASH',
+        cash_received: 200000,
+        items: [{ product_id: beansProduct.id, qty: 3 }],
+      },
+      created_at: Date.now(),
+      status: 'SYNCING', // Simulated orphan after abrupt tab close
+    });
+
+    // 1. Server returns catalog v2 with stock_qty = 10 -> Dexie must subtract pending 3 -> stock_qty = 7
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({
+        version: 2,
+        products: [{ ...beansProduct, stock_qty: 10, version: 2 }],
+        discounts: [],
+        customers: [],
+      }),
+    });
+    await repo.syncCatalogIfNeeded();
+    const afterSyncProduct = await db.products.get(beansProduct.id);
+    expect(afterSyncProduct?.stock_qty).toBe(7);
+
+    // 2. Concurrent flushOfflineQueue calls serialize through mutex (only 1 POST sent for staleKey)
+    let resolvePost!: (val: Response) => void;
+    const postPromise = new Promise<Response>((res) => {
+      resolvePost = res;
+    });
+    mockFetch.mockImplementation(async (url: string, init?: RequestInit) => {
+      if (String(url).includes('/transactions') && init?.method === 'POST') {
+        return postPromise;
+      }
+      return { ok: true, status: 304 } as unknown as Response;
+    });
+
+    const p1 = repo.flushOfflineQueue();
+    const p2 = repo.flushOfflineQueue();
+    resolvePost({
+      ok: true,
+      status: 200,
+      json: async () => ({ invoice_number: 'KCK-261201-0001' } as unknown as PublicReceiptData),
+    } as unknown as Response);
+
+    const [r1, r2] = await Promise.all([p1, p2]);
+    expect(r1.syncedCount).toBe(1);
+    expect(r2.syncedCount).toBe(1);
+    const txPosts = mockFetch.mock.calls.filter(
+      ([url, init]) => String(url).includes('/transactions') && (init as RequestInit)?.method === 'POST'
+    );
+    expect(txPosts).toHaveLength(1);
+  });
+
+  it('supports retrying or discarding FAILED_CONFLICT offline items via summary helpers', async () => {
+    const conflictKey = '01931000-0000-7000-8000-000000000055';
+    await db.offline_tx_queue.put({
+      idempotency_key: conflictKey,
+      payload: {
+        idempotency_key: conflictKey,
+        payment_method: 'CASH',
+        items: [{ product_id: beansProduct.id, qty: 2 }],
+      },
+      created_at: Date.now(),
+      status: 'FAILED_CONFLICT',
+      error_message: 'Stok habis sementara',
+    });
+
+    expect(await repo.getOfflineQueueSummary()).toEqual({ pendingCount: 0, failedCount: 1 });
+    expect(await repo.getFailedOfflineTransactions()).toHaveLength(1);
+
+    mockFetch.mockResolvedValueOnce({
+      ok: true,
+      status: 200,
+      json: async () => ({ invoice_number: 'KCK-261201-0002' }),
+    });
+    mockFetch.mockResolvedValueOnce({ ok: true, status: 304 });
+
+    const retryRes = await repo.retryFailedOfflineTransaction(conflictKey);
+    expect(retryRes.syncedCount).toBe(1);
+    expect(await repo.getOfflineQueueSummary()).toEqual({ pendingCount: 0, failedCount: 0 });
+  });
 });

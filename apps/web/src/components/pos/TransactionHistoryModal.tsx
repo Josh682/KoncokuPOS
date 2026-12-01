@@ -1,6 +1,7 @@
-import React, { useState, useEffect, useCallback } from 'react';
+import React, { useState, useEffect, useCallback, useRef } from 'react';
 import type { TransactionListItem } from '@koncoku/shared';
 import { posRepository } from '../../services/posRepository';
+import { isAbortError } from '../../utils/async';
 import { formatRupiah } from '../../utils/format';
 
 interface TransactionHistoryModalProps {
@@ -20,23 +21,58 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
   const [loading, setLoading] = useState<boolean>(false);
   const [error, setError] = useState<string | null>(null);
 
-  const loadTransactions = useCallback(async () => {
+  const isMountedRef = useRef(true);
+  const activeControllerRef = useRef<AbortController | null>(null);
+
+  useEffect(() => {
+    isMountedRef.current = true;
+    return () => {
+      isMountedRef.current = false;
+      activeControllerRef.current?.abort();
+    };
+  }, []);
+
+  const loadTransactions = useCallback(async (externalSignal?: AbortSignal) => {
+    activeControllerRef.current?.abort();
+    const controller = new AbortController();
+    activeControllerRef.current = controller;
+
+    const onExternalAbort = () => controller.abort();
+    if (externalSignal) {
+      if (externalSignal.aborted) {
+        controller.abort();
+      } else {
+        externalSignal.addEventListener('abort', onExternalAbort, { once: true });
+      }
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const items = await posRepository.getTransactions(50);
+      const items = await posRepository.getTransactions(50, controller.signal);
+      if (!isMountedRef.current || controller.signal.aborted) return;
       setTransactions(items);
     } catch (err) {
+      if (!isMountedRef.current || controller.signal.aborted || isAbortError(err)) return;
       setError((err as Error)?.message || 'Gagal memuat riwayat transaksi');
     } finally {
-      setLoading(false);
+      if (externalSignal) {
+        externalSignal.removeEventListener('abort', onExternalAbort);
+      }
+      if (activeControllerRef.current === controller) {
+        activeControllerRef.current = null;
+      }
+      if (isMountedRef.current) {
+        setLoading(false);
+      }
     }
   }, []);
 
   useEffect(() => {
-    if (isOpen) {
-      loadTransactions();
-    }
+    if (!isOpen) return;
+    const controller = new AbortController();
+    void loadTransactions(controller.signal);
+    return () => controller.abort();
   }, [isOpen, loadTransactions]);
 
   if (!isOpen) return null;
@@ -67,7 +103,7 @@ export const TransactionHistoryModal: React.FC<TransactionHistoryModalProps> = (
             <button
               type="button"
               data-testid="refresh-history-button"
-              onClick={loadTransactions}
+              onClick={() => void loadTransactions()}
               disabled={loading}
               className="rounded-lg border border-stone-200 p-1.5 text-stone-600 hover:bg-stone-50 hover:text-stone-900"
               title="Perbarui Riwayat"

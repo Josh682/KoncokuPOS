@@ -1,8 +1,15 @@
 import React, { useState, useEffect } from 'react';
-import type { PublicReceiptData } from '@koncoku/shared';
+import {
+  computeReceivableStatus,
+  formatIndonesianDate,
+  type PublicReceiptData,
+} from '@koncoku/shared';
 import { posRepository } from '../services/posRepository';
-import { formatRupiah } from '../utils/format';
+import { isAbortError } from '../utils/async';
+import { formatRupiah, resolveReceiptDiscountSummary } from '../utils/format';
+import { BrandLogo } from '../components/common/BrandLogo';
 import { DigitalReceiptQr } from '../components/common/DigitalReceiptQr';
+import { ReceivableStatusBadge } from '../components/receivables/ReceivableStatusBadge';
 
 interface PublicReceiptPageProps {
   invoice?: string;
@@ -31,28 +38,28 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
       return;
     }
 
-    let isMounted = true;
+    const controller = new AbortController();
     setLoading(true);
 
     posRepository
-      .getPublicReceipt(resolvedInvoice)
+      .getPublicReceipt(resolvedInvoice, controller.signal)
       .then((data) => {
-        if (isMounted) {
+        if (!controller.signal.aborted) {
           setReceipt(data);
           setError(null);
         }
       })
       .catch((err) => {
-        if (isMounted) {
+        if (!controller.signal.aborted && !isAbortError(err)) {
           setError((err as Error)?.message || 'Gagal memuat struk digital');
         }
       })
       .finally(() => {
-        if (isMounted) setLoading(false);
+        if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => {
-      isMounted = false;
+      controller.abort();
     };
   }, [resolvedInvoice]);
 
@@ -60,11 +67,11 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
     return (
       <div
         data-testid="public-receipt-loading"
-        className="flex min-h-screen items-center justify-center bg-stone-100 p-4 font-sans text-stone-900"
+        className="flex min-h-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900"
       >
         <div className="flex flex-col items-center gap-3">
-          <div className="h-8 w-8 animate-spin rounded-full border-4 border-stone-900 border-t-transparent" />
-          <p className="text-xs font-semibold text-stone-600">Memuat Struk Digital...</p>
+          <div className="h-8 w-8 animate-spin rounded-full border-4 border-white border-t-transparent" />
+          <p className="text-xs font-semibold text-[#F4F0E8]">Memuat Struk Digital...</p>
         </div>
       </div>
     );
@@ -74,7 +81,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
     return (
       <div
         data-testid="public-receipt-error"
-        className="flex min-h-screen items-center justify-center bg-stone-100 p-4 font-sans text-stone-900"
+        className="flex min-h-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900"
       >
         <div className="w-full max-w-sm rounded-2xl bg-white p-6 text-center shadow-lg border border-stone-200">
           <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-full bg-red-100 text-red-600 font-bold text-lg mb-3">
@@ -89,12 +96,25 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
 
   const isVoided = receipt.status === 'VOIDED';
   const isPending = receipt.status === 'VOID_PENDING';
+  const isTempoReceipt = receipt.payment_method === 'TEMPO';
+  const paidAmount = isTempoReceipt
+    ? (receipt.paid_amount ?? 0)
+    : (receipt.paid_amount ?? receipt.total_amount);
+  const receivableStatus =
+    isTempoReceipt && !isVoided
+      ? computeReceivableStatus({
+          totalAmount: receipt.total_amount,
+          paidAmount,
+          dueDate: receipt.due_date ?? null,
+        })
+      : null;
   const currentUrl = typeof window !== 'undefined' ? window.location.href : `https://pos.koncoku.com/r/${receipt.invoice_number}`;
+  const discountSummary = resolveReceiptDiscountSummary(receipt);
 
   return (
     <div
       data-testid="public-receipt-container"
-      className="flex min-h-screen items-center justify-center bg-stone-100 p-4 font-sans text-stone-900"
+      className="flex min-h-screen items-center justify-center bg-[#0d4715] p-4 font-sans text-stone-900"
     >
       <div className="w-full max-w-[420px] rounded-3xl bg-white p-6 shadow-xl border border-stone-200 relative overflow-hidden">
         {/* Void Watermark if Voided */}
@@ -109,17 +129,9 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
 
         {/* Brand Header */}
         <div className="flex flex-col items-center text-center border-b border-dashed border-stone-200 pb-4">
-          <div className="flex h-10 w-10 items-center justify-center rounded-2xl bg-stone-900 text-sm font-black text-white shadow-md font-mono">
-            KC
-          </div>
-          <h1 className="mt-2 text-base font-black tracking-tight text-stone-900">
-            KONCOKU CAFE & ROASTERY
-          </h1>
-          <p className="text-[11px] text-stone-600 font-medium">
-            Kopi Asli & Ruang Berbagi
-          </p>
+          <BrandLogo className="h-10 w-auto object-contain" />
 
-          <div className="mt-2 inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 font-mono text-[11px] font-bold text-stone-800">
+          <div className="mt-2.5 inline-flex items-center gap-1.5 rounded-full bg-stone-100 px-3 py-1 font-mono text-[11px] font-bold text-stone-800">
             <span>Struk #{receipt.invoice_number}</span>
           </div>
         </div>
@@ -140,6 +152,10 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
             >
               DALAM PROSES VOID
             </span>
+          ) : receivableStatus ? (
+            <div data-testid="receipt-status-badge">
+              <ReceivableStatusBadge status={receivableStatus} size="md" />
+            </div>
           ) : (
             <span
               data-testid="receipt-status-badge"
@@ -186,7 +202,7 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
                   <span
                     className={`rounded px-1.5 py-0.5 text-[9px] font-extrabold ${
                       receipt.customer_membership_snapshot === 'KOMPENI'
-                        ? 'bg-indigo-100 text-indigo-800'
+                        ? 'bg-coffee-100 text-coffee-800'
                         : 'bg-amber-100 text-amber-800'
                     }`}
                   >
@@ -264,20 +280,15 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
 
         {/* Financial Summary */}
         <div className="py-3 border-b border-dashed border-stone-200 space-y-1.5 text-xs">
-          {(receipt.discount_amount ?? 0) > 0 && (
+          {discountSummary.hasDiscount && (
             <>
               <div className="flex justify-between text-stone-600">
                 <span>Subtotal Awal</span>
-                <span>
-                  {formatRupiah(
-                    receipt.subtotal_before_discount ??
-                      receipt.total_amount + (receipt.discount_amount ?? 0)
-                  )}
-                </span>
+                <span>{formatRupiah(discountSummary.initialSubtotal)}</span>
               </div>
               <div className="flex justify-between font-semibold text-rose-700">
                 <span>Total Diskon</span>
-                <span>-{formatRupiah(receipt.discount_amount ?? 0)}</span>
+                <span>-{formatRupiah(discountSummary.totalDiscount)}</span>
               </div>
             </>
           )}
@@ -286,6 +297,36 @@ export const PublicReceiptPage: React.FC<PublicReceiptPageProps> = ({
             <span>Total Tagihan</span>
             <span>{formatRupiah(receipt.total_amount)}</span>
           </div>
+
+          {receivableStatus && (
+            <div
+              data-testid="public-receipt-tempo-info"
+              className="mt-2 space-y-1 rounded-xl border border-[#DFCFC0] bg-[#F6F1E7] p-2.5 text-xs"
+            >
+              <div className="flex justify-between text-[#5C3D28]">
+                <span>Tanggal Jatuh Tempo</span>
+                <span className="font-bold text-[#2B1B12]">
+                  {receipt.due_date ? formatIndonesianDate(receipt.due_date) : 'Belum ditentukan'}
+                </span>
+              </div>
+              {paidAmount > 0 && (
+                <div className="flex justify-between text-[#5C3D28]">
+                  <span>Sudah Dibayar</span>
+                  <span className="font-bold text-emerald-700">{formatRupiah(paidAmount)}</span>
+                </div>
+              )}
+              <div className="flex justify-between text-[#5C3D28]">
+                <span>Sisa Tagihan</span>
+                <span className="font-black text-[#b34f14]">
+                  {formatRupiah(receivableStatus.remaining_amount)}
+                </span>
+              </div>
+              <div className="flex items-center justify-between pt-0.5 text-[#5C3D28]">
+                <span>Status Nota</span>
+                <ReceivableStatusBadge status={receivableStatus} />
+              </div>
+            </div>
+          )}
 
           {receipt.payment_method === 'CASH' && (
             <>

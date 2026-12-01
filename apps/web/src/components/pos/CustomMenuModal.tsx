@@ -10,10 +10,8 @@ export interface CustomMenuModalProps {
 export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenuModalProps) {
   const titleId = useId();
   const nameId = useId();
-  const nameHintId = useId();
   const nameErrId = useId();
   const priceId = useId();
-  const priceHintId = useId();
   const priceErrId = useId();
   const notesId = useId();
 
@@ -112,20 +110,15 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
       className="m-auto w-[calc(100%-2rem)] max-w-md rounded-2xl border border-stone-200 bg-white p-0 text-stone-900 shadow-2xl backdrop:bg-stone-900/60 backdrop:backdrop-blur-xs open:flex open:flex-col overflow-hidden"
     >
       <form onSubmit={handleSubmit} noValidate className="flex flex-col">
-        <div className="flex items-center justify-between border-b border-stone-200 bg-stone-50 px-5 py-4">
-          <div>
-            <h2 id={titleId} className="text-base font-extrabold text-stone-900">
-              Tambah Menu Custom
-            </h2>
-            <p className="text-xs text-stone-500">
-              Item dadakan di luar daftar menu utama kasir.
-            </p>
-          </div>
+        <div className="flex items-center justify-between border-b border-[#0a3810] bg-[#0d4715] px-5 py-4 text-white">
+          <h2 id={titleId} className="text-base font-extrabold text-white">
+            Tambah Menu Custom
+          </h2>
           <button
             type="button"
             onClick={handleClose}
             aria-label="Tutup modal menu custom"
-            className="flex h-8 w-8 items-center justify-center rounded-lg border border-stone-200 bg-white text-stone-600 hover:bg-stone-100"
+            className="flex h-8 w-8 items-center justify-center rounded-lg border border-white/25 bg-white/10 text-white hover:bg-white/20"
           >
             ✕
           </button>
@@ -151,16 +144,13 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
               maxLength={100}
               required
               aria-invalid={nameError ? 'true' : 'false'}
-              aria-describedby={nameError ? `${nameHintId} ${nameErrId}` : nameHintId}
+              aria-describedby={nameError ? nameErrId : undefined}
               className={`w-full rounded-xl border bg-white px-3.5 py-2.5 text-sm text-stone-900 outline-none focus:ring-2 ${
                 nameError
                   ? 'border-red-500 focus:border-red-500 focus:ring-red-200'
                   : 'border-stone-300 focus:border-amber-600 focus:ring-amber-200'
               }`}
             />
-            <p id={nameHintId} className="mt-1 text-[11px] text-stone-400">
-              Maksimal 100 karakter, tercetak langsung pada struk pelanggan.
-            </p>
             {nameError && (
               <p id={nameErrId} className="mt-1 text-xs font-semibold text-red-600">
                 {nameError}
@@ -188,7 +178,7 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
                   placeholder="32000"
                   required
                   aria-invalid={priceError ? 'true' : 'false'}
-                  aria-describedby={priceError ? `${priceHintId} ${priceErrId}` : priceHintId}
+                  aria-describedby={priceError ? priceErrId : undefined}
                   className={`w-full rounded-xl border bg-white py-2.5 pl-9 pr-3 text-sm font-bold tabular-nums text-stone-900 outline-none focus:ring-2 ${
                     priceError
                       ? 'border-red-500 focus:border-red-500 focus:ring-red-200'
@@ -196,9 +186,6 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
                   }`}
                 />
               </div>
-              <p id={priceHintId} className="mt-1 text-[11px] text-stone-400">
-                {parsedPrice > 0 ? formatRupiah(parsedPrice) : 'Bilangan bulat > Rp 0'}
-              </p>
               {priceError && (
                 <p id={priceErrId} className="mt-1 text-xs font-semibold text-red-600">
                   {priceError}
@@ -248,10 +235,10 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
           </div>
         </div>
 
-        <div className="flex items-center justify-between border-t border-stone-200 bg-stone-50 px-5 py-3.5">
+        <div className="flex items-center justify-between border-t border-[#0a3810] bg-[#0d4715] px-5 py-3.5 text-white">
           <div>
-            <span className="block text-[10px] font-semibold uppercase text-stone-500">Subtotal Item</span>
-            <span className="text-base font-extrabold tabular-nums text-amber-700">
+            <span className="block text-[10px] font-semibold uppercase text-white/80">Subtotal Item</span>
+            <span className="text-base font-extrabold tabular-nums text-white">
               {formatRupiah(parsedPrice * qty)}
             </span>
           </div>
@@ -259,13 +246,13 @@ export function CustomMenuModal({ isOpen, onClose, onAddCustomItem }: CustomMenu
             <button
               type="button"
               onClick={handleClose}
-              className="min-h-[44px] rounded-xl border border-stone-200 bg-white px-4 text-xs font-bold text-stone-700 hover:bg-stone-100"
+              className="min-h-[44px] rounded-xl border border-white/25 bg-white/10 px-4 text-xs font-bold text-white hover:bg-white/20"
             >
               Batal
             </button>
             <button
               type="submit"
-              className="min-h-[44px] rounded-xl bg-amber-600 px-5 text-xs font-extrabold text-white shadow-sm hover:bg-amber-700"
+              className="min-h-[44px] rounded-xl bg-[#ed7a32] px-5 text-xs font-extrabold text-white shadow-sm hover:bg-[#d66620]"
             >
               Tambah ke Keranjang
             </button>

@@ -30,7 +30,9 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
   it('renders navbar, active processing queue section, and main completed audit log section', () => {
     const html = renderToStaticMarkup(<OrderHistoryPage />);
 
-    expect(html).toContain('RIWAYAT &amp; ANTREAN PESANAN');
+    expect(html).toContain('Toko Kopi Koncoku');
+    expect(html).toContain('Riwayat &amp; Antrean Pesanan');
+    expect(html).not.toContain('ROLE:');
     expect(html).toContain('Kembali ke Layar Kasir');
     expect(html).toContain('active-processing-orders-section');
     expect(html).toContain('Antrean Pesanan Sedang Diproses');
@@ -42,10 +44,10 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
 
   it('navigates to OrderHistoryPage via /history and /orders routes in App component', () => {
     const historyHtml = renderToStaticMarkup(<App initialPath="/history" />);
-    expect(historyHtml).toContain('RIWAYAT &amp; ANTREAN PESANAN');
+    expect(historyHtml).toContain('Riwayat &amp; Antrean Pesanan');
 
     const ordersHtml = renderToStaticMarkup(<App initialPath="/orders" />);
-    expect(ordersHtml).toContain('RIWAYAT &amp; ANTREAN PESANAN');
+    expect(ordersHtml).toContain('Riwayat &amp; Antrean Pesanan');
   });
 
   it('calculates order lead time duration correctly in minutes', () => {
@@ -78,13 +80,14 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
     });
 
     const historyHtml = renderToStaticMarkup(<OrderHistoryPage />);
-    expect(historyHtml).toContain('Kembali ke Halaman Owner');
-    expect(historyHtml).toContain('data-testid="history-back-to-owner-button"');
+    expect(historyHtml).not.toContain('Kembali ke Halaman Owner');
+    expect(historyHtml).not.toContain('data-testid="history-back-to-owner-button"');
 
     const posHtml = renderToStaticMarkup(<App initialPath="/" />);
     expect(posHtml).toContain('Kembali ke Halaman Owner');
     expect(posHtml).toContain('data-testid="back-to-owner-button"');
-    expect(posHtml).toContain('Mode Owner Aktif:');
+    expect(posHtml).not.toContain('Mode Owner Aktif:');
+    expect(posHtml).not.toContain('data-testid="owner-mode-banner"');
   });
 
   it('renders customer name only (without KCK invoice code) and enlarged menu names on active order cards', () => {
@@ -128,5 +131,36 @@ describe('OrderHistoryPage (Kitchen Queue & Main Audit Log Tests)', () => {
     expect(activeQueueHtml).toContain('2x Japanese Iced Drip');
     expect(activeQueueHtml).not.toContain('1.0x ');
     expect(activeQueueHtml).not.toContain('2.0x ');
+  });
+
+  it('renders VOID_PENDING status badge and OTP action without allowing duplicate Void clicks', () => {
+    const pendingId = '01931000-0000-7000-8000-000000000188';
+    const html = renderToStaticMarkup(
+      <OrderHistoryPage
+        initialTransactions={[
+          {
+            id: pendingId,
+            invoice_number: 'KCK-261109-0088',
+            created_at: Date.now() - 60_000,
+            status: 'VOID_PENDING',
+            order_status: 'COMPLETED',
+            order_completed_at: Date.now() - 30_000,
+            payment_method: 'QRIS',
+            total_amount: 45000,
+            cashier_name: 'Kasir Utama',
+            items_count: 1,
+            items_summary: '1.0x Cafe Latte',
+            active_void_request_id: '01931000-0000-7000-8000-000000000999',
+            void_expires_at: Date.now() + 240_000,
+          },
+        ]}
+      />
+    );
+
+    expect(html).toContain(`data-testid="status-badge-void-pending-${pendingId}"`);
+    expect(html).toContain('Menunggu Void');
+    expect(html).toContain('data-testid="check-pending-void-btn-KCK-261109-0088"');
+    expect(html).toContain('Cek / OTP');
+    expect(html).not.toContain('>Void</button>');
   });
 });
