@@ -10,8 +10,9 @@ export function generateUUIDv7(timestampMs: number = Date.now()): string {
   if (timestampMs <= lastTimestamp) {
     sequence = (sequence + 1) & 0x0fff;
     if (sequence === 0) {
-      timestampMs = lastTimestamp + 1;
+      lastTimestamp += 1;
     }
+    timestampMs = lastTimestamp;
   } else {
     sequence = Math.floor(Math.random() * 0x0fff);
     lastTimestamp = timestampMs;

@@ -1,5 +1,6 @@
 import { z } from 'zod';
 import { isValidUUIDv7 } from './uuidv7';
+import { formatIndonesianDate, isValidIsoDateString } from './receivables';
 
 // 1. Enums
 export const ProductCategorySchema = z.enum([
@@ -13,7 +14,16 @@ export const ProductCategorySchema = z.enum([
 ]);
 
 export const InventoryTypeSchema = z.enum(['TRACKED_STOCK', 'AVAILABILITY_ONLY']);
-export const PaymentMethodSchema = z.enum(['QRIS', 'CASH', 'TRANSFER']);
+export const PaymentMethodSchema = z.enum(['QRIS', 'CASH', 'TRANSFER', 'TEMPO']);
+export const OperationalPaymentMethodSchema = z.enum(['CASH', 'QRIS', 'TRANSFER']);
+export const ReceivablePaymentMethodSchema = OperationalPaymentMethodSchema;
+export const ReceivableFilterSchema = z.enum([
+  'ALL',
+  'NOT_DUE_YET',
+  'DUE_SOON',
+  'OVERDUE',
+  'PAID',
+]);
 export const UserRoleSchema = z.enum(['OWNER', 'CASHIER']);
 export const TransactionStatusSchema = z.enum(['COMPLETED', 'VOID_PENDING', 'VOIDED']);
 export const OrderStatusSchema = z.enum(['PROCESSING', 'COMPLETED']);
@@ -44,6 +54,14 @@ export const ItemCustomizationSchema = z.object({
 export const UUIDv7Schema = z.string().refine((val) => isValidUUIDv7(val), {
   message: 'Format ID harus merupakan UUIDv7 yang valid',
 });
+
+// Strict calendar date string (YYYY-MM-DD, e.g. 2026-11-30)
+export const IsoDateStringSchema = z
+  .string({ required_error: 'Tanggal wajib diisi' })
+  .trim()
+  .refine((val) => isValidIsoDateString(val), {
+    message: 'Format tanggal tidak valid (gunakan YYYY-MM-DD)',
+  });
 
 // Currency (Rupiah) validator: Strictly INTEGER only (no float/decimal)
 export const RupiahCurrencySchema = z
@@ -126,6 +144,17 @@ export const AdminUpdateUserSchema = z
   .refine(
     (data) => Object.values(data).some((v) => v !== undefined),
     { message: 'Minimal satu field wajib diisi untuk pembaruan akun kasir' }
+  );
+
+export const AdminUpdateOwnerProfileSchema = z
+  .object({
+    username: UsernameSchema.optional(),
+    password: LoginPasswordSchema.optional(),
+    name: z.string().trim().min(1, 'Nama owner wajib diisi').max(100).optional(),
+  })
+  .refine(
+    (data) => Object.values(data).some((v) => v !== undefined),
+    { message: 'Minimal satu field wajib diisi untuk pembaruan profil owner' }
   );
 
 export const AttendanceQuerySchema = z.object({
@@ -225,20 +254,54 @@ export const CreateTransactionSchema = z
     order_type: OrderTypeSchema.default('DINE_IN'),
     payment_method: PaymentMethodSchema,
     payment_reference: z.string().trim().max(100).optional(),
+    is_tempo: z.boolean().optional(),
+    down_payment_amount: RupiahCurrencySchema.optional(),
+    due_date: IsoDateStringSchema.nullable().optional(),
     cash_received: RupiahCurrencySchema.optional(),
     discount_id: z.string().nullable().optional(),
     customer: CustomerInputSchema.optional(),
     items: z.array(CheckoutCartItemInputSchema).min(1, 'Keranjang tidak boleh kosong'),
   })
   .superRefine((data, ctx) => {
-    if (data.payment_method === 'CASH' && data.cash_received === undefined) {
+    const isTempo = data.is_tempo === true || data.payment_method === 'TEMPO';
+
+    if (isTempo) {
+      if (!data.due_date) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Tanggal jatuh tempo wajib diisi untuk penjualan tempo',
+          path: ['due_date'],
+        });
+      }
+      if (!data.customer?.name?.trim()) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Nama pelanggan wajib diisi untuk penjualan tempo',
+          path: ['customer', 'name'],
+        });
+      }
+      if (data.customer?.membership_type === 'KONCO') {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Penjualan tempo hanya tersedia untuk pelanggan Kompeni',
+          path: ['customer', 'membership_type'],
+        });
+      }
+    }
+
+    const dpAmount = isTempo ? Math.round(data.down_payment_amount ?? 0) : 0;
+    const requiresCashValidation = !isTempo;
+    const requiresQrisRefValidation =
+      data.payment_method === 'QRIS' && (!isTempo || dpAmount > 0);
+
+    if (requiresCashValidation && data.payment_method === 'CASH' && data.cash_received === undefined) {
       ctx.addIssue({
         code: z.ZodIssueCode.custom,
         message: 'Uang tunai diterima (cash_received) wajib diisi untuk metode CASH',
         path: ['cash_received'],
       });
     }
-    if (data.payment_method === 'QRIS') {
+    if (requiresQrisRefValidation) {
       const refCheck = QrisReferenceSchema.safeParse(data.payment_reference);
       if (!refCheck.success) {
         ctx.addIssue({
@@ -277,6 +340,9 @@ export const PublicReceiptSchema = z.object({
   order_type: OrderTypeSchema.optional(),
   payment_method: PaymentMethodSchema,
   payment_reference: z.string().nullable().optional(),
+  due_date: z.string().nullable().optional(),
+  paid_amount: RupiahCurrencySchema.optional(),
+  remaining_amount: RupiahCurrencySchema.optional(),
   subtotal_before_discount: RupiahCurrencySchema.nullable().optional(),
   discount_amount: RupiahCurrencySchema.optional(),
   discount_id: z.string().nullable().optional(),
@@ -340,6 +406,9 @@ export const TransactionListItemSchema = z.object({
   status: TransactionStatusSchema,
   order_type: OrderTypeSchema.optional().default('DINE_IN'),
   payment_method: PaymentMethodSchema,
+  due_date: z.string().nullable().optional(),
+  paid_amount: RupiahCurrencySchema.optional(),
+  remaining_amount: RupiahCurrencySchema.optional(),
   total_amount: RupiahCurrencySchema,
   cash_received: RupiahCurrencySchema.nullable().optional(),
   change_amount: RupiahCurrencySchema.nullable().optional(),
@@ -364,10 +433,27 @@ export function buildCustomerWhatsAppUrl(params: {
   customerName?: string | null;
   invoiceNumber: string;
   totalAmount: number;
+  paymentMethod?: string | null;
+  dueDate?: string | null;
+  remainingAmount?: number | null;
+  baseUrl?: string;
 }): string {
   const name = params.customerName?.trim() || 'Sahabat Konco';
   const totalFormatted = Math.round(params.totalAmount).toLocaleString('id-ID');
-  const message = `Halo Kak ${name}, terima kasih sudah mampir ke *Koncoku Cafe & Roastery*! Berikut rincian pesanan Kakak (${params.invoiceNumber}) senilai *Rp ${totalFormatted}*: https://pos.koncoku.com/r/${params.invoiceNumber}`;
+  const origin =
+    params.baseUrl?.replace(/\/$/, '') ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://pos.koncoku.com');
+  let extraTempo = '';
+  if (params.paymentMethod === 'TEMPO' || (params.remainingAmount ?? 0) > 0) {
+    const dueLabel = params.dueDate ? formatIndonesianDate(params.dueDate) : 'Belum ditentukan';
+    const remFormatted = Math.round(
+      params.remainingAmount ?? params.totalAmount
+    ).toLocaleString('id-ID');
+    extraTempo = ` (Tempo - Jatuh Tempo: ${dueLabel}, Sisa Tagihan: Rp ${remFormatted})`;
+  }
+  const message = `Halo Kak ${name}, terima kasih sudah mampir ke *Koncoku Cafe & Roastery*! Berikut rincian pesanan Kakak (${params.invoiceNumber}) senilai *Rp ${totalFormatted}*${extraTempo}: ${origin}/r/${params.invoiceNumber}`;
   const encodedText = encodeURIComponent(message);
 
   if (params.phone) {
@@ -376,6 +462,22 @@ export function buildCustomerWhatsAppUrl(params: {
   }
   return `https://wa.me/?text=${encodedText}`;
 }
+
+// 7b. Receivables / Piutang Schemas
+export const RecordReceivablePaymentSchema = z.object({
+  idempotency_key: UUIDv7Schema,
+  amount: RupiahCurrencySchema.refine((v) => v > 0, {
+    message: 'Jumlah pembayaran harus lebih besar dari Rp 0',
+  }),
+  payment_date: IsoDateStringSchema,
+  payment_method: ReceivablePaymentMethodSchema,
+  notes: z.string().trim().max(255).optional(),
+});
+
+export const UpdateDueDateSchema = z.object({
+  due_date: IsoDateStringSchema,
+  reason: z.string().trim().max(255).optional(),
+});
 
 // 8. Admin Schemas (Owner Only)
 export const AdminCreateProductSchema = z.object({
@@ -492,7 +594,7 @@ export const CreateExpenseSchema = z.object({
   amount: RupiahCurrencySchema.refine((v) => v > 0, {
     message: 'Nominal pengeluaran harus lebih besar dari 0',
   }),
-  payment_method: PaymentMethodSchema.default('CASH'),
+  payment_method: OperationalPaymentMethodSchema.default('CASH'),
 });
 
 export const AdminBulkImportProductItemSchema = z.object({
@@ -513,6 +615,9 @@ export const AnalyticsFilterQuerySchema = z.object({
   period: AnalyticsPeriodSchema.default('WEEKLY'),
   category: z.union([ProductCategorySchema, z.literal('ALL')]).default('ALL'),
   product_id: z.string().default('ALL'),
+  from: z.coerce.number().int().optional(),
+  to: z.coerce.number().int().optional(),
+  payment_method: z.union([PaymentMethodSchema, z.literal('ALL')]).default('ALL'),
 });
 
 export const RawExportRowSchema = z.object({
@@ -542,6 +647,7 @@ export type LoginRequest = z.infer<typeof LoginRequestSchema>;
 export type LoginResponse = z.infer<typeof LoginResponseSchema>;
 export type AdminCreateUserInput = z.infer<typeof AdminCreateUserSchema>;
 export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserSchema>;
+export type AdminUpdateOwnerProfileInput = z.infer<typeof AdminUpdateOwnerProfileSchema>;
 export type AttendanceQuery = z.infer<typeof AttendanceQuerySchema>;
 export type CatalogSyncQuery = z.infer<typeof CatalogSyncQuerySchema>;
 export type CatalogSyncResponse = z.infer<typeof CatalogSyncResponseSchema>;
@@ -576,4 +682,6 @@ export type AdminBulkImportProductItem = z.infer<typeof AdminBulkImportProductIt
 export type AdminBulkImportProductsInput = z.infer<typeof AdminBulkImportProductsSchema>;
 export type AnalyticsFilterQuery = z.input<typeof AnalyticsFilterQuerySchema>;
 export type RawExportRow = z.infer<typeof RawExportRowSchema>;
+export type RecordReceivablePaymentInput = z.infer<typeof RecordReceivablePaymentSchema>;
+export type UpdateDueDateInput = z.infer<typeof UpdateDueDateSchema>;
 export type ApiErrorResponse = z.infer<typeof ApiErrorResponseSchema>;

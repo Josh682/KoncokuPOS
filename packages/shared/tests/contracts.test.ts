@@ -509,6 +509,7 @@ describe('Shared Zod Contracts & Invariants', () => {
         period: 'WEEKLY',
         category: 'ALL',
         product_id: 'ALL',
+        payment_method: 'ALL',
       });
     });
 
@@ -522,6 +523,43 @@ describe('Shared Zod Contracts & Invariants', () => {
       });
       expect(parsed.order_type).toBe('DINE_IN');
       expect(parsed.customer?.membership_type).toBe('KONCO');
+    });
+
+    it('requires 4-digit QRIS reference on TEMPO with non-zero QRIS DP but skips when DP is 0', () => {
+      expect(() =>
+        CheckoutRequestSchema.parse({
+          idempotency_key: generateUUIDv7(),
+          payment_method: 'QRIS',
+          is_tempo: true,
+          due_date: '2026-12-31',
+          down_payment_amount: 10000,
+          customer: { name: 'Kompeni Mitra', membership_type: 'KOMPENI' },
+          items: [{ product_id: generateUUIDv7(), qty: 1 }],
+        })
+      ).toThrow(/4 digit/i);
+
+      const withRef = CheckoutRequestSchema.parse({
+        idempotency_key: generateUUIDv7(),
+        payment_method: 'QRIS',
+        payment_reference: '0987',
+        is_tempo: true,
+        due_date: '2026-12-31',
+        down_payment_amount: 10000,
+        customer: { name: 'Kompeni Mitra', membership_type: 'KOMPENI' },
+        items: [{ product_id: generateUUIDv7(), qty: 1 }],
+      });
+      expect(withRef.payment_reference).toBe('0987');
+
+      const zeroDp = CheckoutRequestSchema.parse({
+        idempotency_key: generateUUIDv7(),
+        payment_method: 'QRIS',
+        is_tempo: true,
+        due_date: '2026-12-31',
+        down_payment_amount: 0,
+        customer: { name: 'Kompeni Mitra', membership_type: 'KOMPENI' },
+        items: [{ product_id: generateUUIDv7(), qty: 1 }],
+      });
+      expect(zeroDp.down_payment_amount).toBe(0);
     });
   });
 });

@@ -18,8 +18,33 @@ export type ProductCategoryFilter = ProductCategory | 'ALL';
 export const INVENTORY_TYPES = ['TRACKED_STOCK', 'AVAILABILITY_ONLY'] as const;
 export type InventoryType = (typeof INVENTORY_TYPES)[number];
 
-export const PAYMENT_METHODS = ['QRIS', 'CASH', 'TRANSFER'] as const;
+export const PAYMENT_METHODS = ['QRIS', 'CASH', 'TRANSFER', 'TEMPO'] as const;
 export type PaymentMethod = (typeof PAYMENT_METHODS)[number];
+
+export const OPERATIONAL_PAYMENT_METHODS = ['CASH', 'QRIS', 'TRANSFER'] as const;
+export type OperationalPaymentMethod = (typeof OPERATIONAL_PAYMENT_METHODS)[number];
+
+export const RECEIVABLE_PAYMENT_METHODS = ['CASH', 'QRIS', 'TRANSFER'] as const;
+export type ReceivablePaymentMethod = (typeof RECEIVABLE_PAYMENT_METHODS)[number];
+
+export const RECEIVABLE_FILTERS = ['ALL', 'NOT_DUE_YET', 'DUE_SOON', 'OVERDUE', 'PAID'] as const;
+export type ReceivableFilter = (typeof RECEIVABLE_FILTERS)[number];
+
+export type ReceivableStatusBaseCode =
+  | 'PAID'
+  | 'NOT_DUE_YET'
+  | 'DUE_TODAY'
+  | 'OVERDUE'
+  | 'NO_DUE_DATE';
+
+export interface ReceivableStatusInfo {
+  base_code: ReceivableStatusBaseCode;
+  is_partially_paid: boolean;
+  label: string;
+  days_overdue: number;
+  days_until_due: number | null;
+  remaining_amount: number;
+}
 
 export const USER_ROLES = ['OWNER', 'CASHIER'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
@@ -137,6 +162,7 @@ export interface AttendanceLogEntity {
   username_snapshot: string;
   name_snapshot: string;
   login_at: number; // Unix ms
+  logout_at?: number | null; // Unix ms (null jika belum logout)
 }
 
 export interface DiscountEntity {
@@ -159,10 +185,14 @@ export interface ExpenseEntity {
   description: string;
   category: ExpenseCategory;
   amount: number; // Integer (Rupiah)
-  payment_method: PaymentMethod;
+  payment_method: OperationalPaymentMethod;
+  status?: 'ACTIVE' | 'VOIDED';
   created_by: string;
   created_by_name_snapshot: string;
   created_at: number;
+  voided_at?: number | null;
+  voided_by?: string | null;
+  voided_by_name_snapshot?: string | null;
 }
 
 export interface ProductEntity {
@@ -210,6 +240,7 @@ export interface TransactionEntity {
   order_type?: OrderType;
   payment_method: PaymentMethod;
   payment_reference: string | null;
+  due_date?: string | null; // YYYY-MM-DD (WIB)
   subtotal_before_discount?: number | null;
   discount_amount?: number;
   discount_id?: string | null;
@@ -324,6 +355,17 @@ export interface InventoryLogWithDetails {
   created_at: number;
 }
 
+export interface ReportPeriodComparison {
+  from: number;
+  to: number;
+  total_transactions: number;
+  total_omzet: number;
+  total_cost: number;
+  gross_profit: number;
+  total_expenses: number;
+  net_margin: number;
+}
+
 export interface AdminReportSummary {
   period: {
     from: number;
@@ -335,10 +377,12 @@ export interface AdminReportSummary {
   gross_profit: number;
   total_expenses?: number;
   net_margin?: number;
+  previous_period?: ReportPeriodComparison;
   payment_breakdown: {
     CASH: { count: number; total: number };
     QRIS: { count: number; total: number };
     TRANSFER: { count: number; total: number };
+    TEMPO?: { count: number; total: number };
   };
   total_void_transactions: number;
   total_void_amount: number;
@@ -426,6 +470,9 @@ export interface PublicReceipt {
   order_type?: OrderType;
   payment_method: PaymentMethod;
   payment_reference: string | null;
+  due_date?: string | null; // YYYY-MM-DD (WIB)
+  paid_amount?: number;
+  remaining_amount?: number;
   subtotal_before_discount?: number | null;
   discount_amount?: number;
   discount_id?: string | null;
@@ -437,6 +484,89 @@ export interface PublicReceipt {
   customer_membership_snapshot?: MembershipType | null;
   cashier_name?: string;
   items: PublicReceiptItem[];
+}
+
+export interface ReceivablePaymentEntity {
+  id: string; // UUIDv7
+  transaction_id: string;
+  idempotency_key: string;
+  amount: number; // Integer (Rupiah)
+  payment_date: string; // YYYY-MM-DD (WIB)
+  payment_method: ReceivablePaymentMethod;
+  notes: string | null;
+  created_by: string;
+  created_by_name_snapshot: string;
+  created_at: number; // Unix ms
+}
+
+export interface DueDateLogEntity {
+  id: string; // UUIDv7
+  transaction_id: string;
+  old_due_date: string | null;
+  new_due_date: string;
+  reason: string | null;
+  changed_by: string;
+  changed_by_name_snapshot: string;
+  changed_at: number; // Unix ms
+}
+
+export interface ReceivableListItem {
+  transaction_id: string;
+  invoice_number: string;
+  created_at: number;
+  due_date: string | null;
+  customer_id: string | null;
+  customer_name: string;
+  customer_phone: string | null;
+  customer_membership: MembershipType | null;
+  cashier_name: string;
+  total_amount: number;
+  paid_amount: number;
+  remaining_amount: number;
+  payment_count: number;
+  last_payment_date: string | null;
+  last_paid_at: number | null;
+  status_info: ReceivableStatusInfo;
+}
+
+export interface ReceivableSummaryCards {
+  total_unpaid: number;
+  total_unpaid_count: number;
+  due_this_week: number;
+  due_this_week_count: number;
+  total_overdue: number;
+  total_overdue_count: number;
+}
+
+export interface ReceivablesListResponse {
+  today_wib: string;
+  summary: ReceivableSummaryCards;
+  items: ReceivableListItem[];
+}
+
+export interface ReceivableDetailResponse {
+  today_wib: string;
+  receivable: ReceivableListItem;
+  order_type: OrderType;
+  tx_status: TransactionStatus;
+  subtotal_before_discount: number | null;
+  discount_amount: number;
+  items: PublicReceiptItem[];
+  payments: ReceivablePaymentEntity[];
+  due_date_logs: DueDateLogEntity[];
+}
+
+export interface RecordReceivablePaymentResponse {
+  payment: ReceivablePaymentEntity;
+  paid_amount: number;
+  remaining_amount: number;
+  status_info: ReceivableStatusInfo;
+}
+
+export interface UpdateDueDateResponse {
+  due_date: string;
+  status_info: ReceivableStatusInfo;
+  log: DueDateLogEntity;
 }
 
 export function calculateOrderDurationMinutes(
