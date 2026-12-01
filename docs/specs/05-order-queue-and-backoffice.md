@@ -24,8 +24,8 @@
 1. **CRUD Akun Kasir (`/api/admin/users` — Khusus `OWNER`):**
    - Owner dapat menambah kasir baru (`username`, `password`, `name`), mereset password/mengubah nama, atau menonaktifkan akun.
    - Jika kasir yang dihapus sudah memiliki referensi di `transactions`, `inventory_logs`, atau `attendance_logs`, sistem otomatis melakukan *soft-delete* (`is_active = 0`) agar integritas buku besar historis tetap terjaga.
-2. **Profil Owner Mandiri (`GET / PATCH /api/admin/owner/profile`):**
-   - Owner dapat melihat dan memperbarui `username`, `name`, atau `password` miliknya sendiri (perubahan password langsung mencabut token sesi lama lewat `token_version`).
+2. **Profil Owner Mandiri (`GET / PATCH /api/admin/owner/profile` & `POST /api/admin/owner/profile/password-otp`):**
+   - Owner dapat melihat dan memperbarui `username`, `name`, atau `password` miliknya sendiri. Khusus penggantian `password`, sistem mengirim kode OTP 6 digit angka ke Telegram Owner ($5\text{ menit}$ *TTL*, maks. $5\text{ kali}$ salah) dan baru mengizinkan penyimpanan + menaikkan `token_version` setelah kode OTP valid diverifikasi.
 3. **Pencatatan & Laporan Absensi Kasir (`attendance_logs`):**
    - Saat akun dengan `role === 'CASHIER'` berhasil login di `POST /api/auth/login`, server mencatat waktu login (`login_at`) dan saat logout di `POST /api/auth/logout` mencatat `logout_at` **tanpa mengirimkan notifikasi/pemberitahuan apa pun di layar kasir**.
    - Owner dapat memantau riwayat jam masuk/keluar kasir di halaman Owner melalui `GET /api/admin/attendance?from=&to=`.

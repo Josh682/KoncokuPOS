@@ -1,8 +1,8 @@
-# 01 — Skema Database (Cloudflare D1 / SQLite — 15 Tabel) & Sinkronisasi Dexie.js
+# 01 — Skema Database (Cloudflare D1 / SQLite — 16 Tabel) & Sinkronisasi Dexie.js
 
-> **Single Source of Truth:** File DDL berada di `apps/api/migrations/0001_init_schema.sql` hingga `0009_product_images.sql` (dieksekusi berurutan oleh `scripts/lib/applyMigrations.ts`), serta tipe entitas di `packages/shared/src/domain.ts`. Dokumen ini mendefinisikan struktur 15 tabel relasional D1, aturan atomisitas stok/versi, dan penyimpanan lokal `Dexie.js`.
+> **Single Source of Truth:** File DDL berada di `apps/api/migrations/0001_init_schema.sql` hingga `0010_owner_password_otp.sql` (dieksekusi berurutan oleh `scripts/lib/applyMigrations.ts`), serta tipe entitas di `packages/shared/src/domain.ts`. Dokumen ini mendefinisikan struktur 16 tabel relasional D1, aturan atomisitas stok/versi, dan penyimpanan lokal `Dexie.js`.
 
-## 1. Spesifikasi 15 Tabel Relasional Utama (D1 / SQLite)
+## 1. Spesifikasi 16 Tabel Relasional Utama (D1 / SQLite)
 Seluruh nilai mata uang wajib bertipe `INTEGER` (Rupiah penuh), ID menggunakan **UUIDv7** (`TEXT PRIMARY KEY`), dan stempel waktu menggunakan `INTEGER` (*Unix Timestamp* ms).
 
 | No | Nama Tabel | Kolom Kunci & Constraint | Aturan Invarian & Perilaku |
@@ -22,6 +22,7 @@ Seluruh nilai mata uang wajib bertipe `INTEGER` (Rupiah penuh), ID menggunakan *
 | 13 | `due_date_logs` | `id`, `transaction_id` (`REFERENCES transactions(id)`), `old_due_date`, `new_due_date`, `reason`, `changed_by`, `changed_by_name_snapshot`, `changed_at` | **Append-Only Audit Log** setiap perubahan tanggal jatuh tempo (`due_date`) nota piutang. |
 | 14 | `invoice_counters` | `date_key` (`PRIMARY KEY`, `YYMMDD` WIB), `last_seq` (`INTEGER >= 0`) | Counter atomik harian untuk penerbitan nomor struk `KCK-YYMMDD-XXXX` bebas *race condition*. |
 | 15 | `product_images` | `key` (`PRIMARY KEY`), `data` (`BLOB NOT NULL`), `content_type`, `size_bytes`, `created_at` | Penyimpanan cadangan biner `.webp` ($\le 40\text{ KB}$) di D1 ketika binding Cloudflare R2 (`BUCKET`) tidak aktif. |
+| 16 | `owner_password_otp_requests` | `id`, `user_id` (`REFERENCES users(id)`), `otp_hash`, `otp_attempts` (`INTEGER >= 0`), `status` (`'PENDING'` \| `'APPROVED'` \| `'EXPIRED'` \| `'REJECTED'`), `expires_at` (`+300000` ms), `resolved_at`, `created_at` | Menyimpan hash SHA-256 OTP 6-digit untuk otorisasi ganti password Owner via Telegram (*TTL* $5\text{ menit}$, batas salah $5\text{ kali}$, sekali pakai atomik). |
 
 ### Indeks & Trigger Tambahan Wajib:
 - `CREATE INDEX idx_attendance_login_at ON attendance_logs(login_at DESC, user_id);`
@@ -33,6 +34,7 @@ Seluruh nilai mata uang wajib bertipe `INTEGER` (Rupiah penuh), ID menggunakan *
 - `CREATE INDEX idx_transactions_tempo_due ON transactions(payment_method, status, due_date);`
 - `CREATE INDEX idx_rec_pay_tx_date ON receivable_payments(transaction_id, payment_date ASC, created_at ASC);`
 - `CREATE INDEX idx_due_date_logs_tx ON due_date_logs(transaction_id, changed_at DESC);`
+- `CREATE INDEX idx_owner_pw_otp_user_status ON owner_password_otp_requests(user_id, status, expires_at DESC);`
 - `trg_prevent_receivable_overpayment` (menolak pembayaran piutang pada transaksi `VOIDED` / `VOID_PENDING` atau melebihi `total_amount`).
 
 ---

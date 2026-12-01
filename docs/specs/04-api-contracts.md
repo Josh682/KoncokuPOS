@@ -29,7 +29,8 @@
 | `GET /api/void/approve-info?token=T` | Owner | Mengambil detail transaksi yang diajukan batal berdasarkan hash `token` (**Bebas mutasi DB**). |
 | `POST /api/void/approve-one-click` | Owner | Memverifikasi `token` & masa berlaku ($5\text{ menit}$), lalu mengeksekusi pembatalan transaksi. |
 | `GET / POST / PATCH / DELETE /api/admin/users` | Owner | CRUD akun kasir (`username`, `password` 4 digit angka, `name`, `is_active`). Kasir tanpa histori di-*hard delete*; kasir yang memiliki histori otomatis di-*soft delete* (`is_active = 0`). Perubahan password / penonaktifan menaikkan `token_version`. |
-| `GET / PATCH /api/admin/owner/profile` | Owner | Membaca dan memperbarui profil Owner aktif (`username`, `name`, `password`) secara mandiri; menaikkan `token_version` bila password berubah. |
+| `POST /api/admin/owner/profile/password-otp` | Owner | Membuat OTP 6 digit angka ($5\text{ menit}$, simpan hash SHA-256) dan mengirimkannya via Bot Telegram Owner sebelum penggantian password. Mengembalikan `{ otpRequestId, expiresAt }` tanpa membocorkan OTP mentah. |
+| `GET / PATCH /api/admin/owner/profile` | Owner | Membaca dan memperbarui profil Owner aktif (`username`, `name`, `password`). Penggantian `password` **wajib** menyertakan `otp_request_id` dan `otp_code` 6 digit (maks. 5 percobaan), lalu menaikkan `token_version` & menerbitkan token baru. |
 | `GET /api/admin/attendance?from=&to=` | Owner | Mengambil laporan riwayat jam login & logout kasir dari tabel `attendance_logs`. |
 | `GET / POST / PATCH /api/admin/products` | Owner | CRUD katalog produk lengkap dengan `cost_price` (HPP) dan kenaikan atomik `catalog_version`. |
 | `POST /api/admin/products/bulk-import` | Owner | Bulk *upsert* menu dari hasil parse file Excel (`SKU`, `Nama Item`, `Kategori`, `Tipe Inventory` [`AVAILABILITY_ONLY` / `TRACKED_STOCK`], `HPP`, `Harga Jual`, serta opsional `image_url` hasil kompresi `.webp < 40 KB` dari kolom `Nama File Foto`) dalam satu `db.batch()` dan menaikkan `catalog_version`. |
@@ -47,7 +48,7 @@
 
 | Kelompok Domain | Nama Skema Ekspor di `@koncoku/shared` | Aturan Validasi Kunci |
 | :--- | :--- | :--- |
-| **Autentikasi & Kasir** | `LoginRequestSchema`, `AdminCreateUserSchema`, `AdminUpdateUserSchema`, `AdminUpdateOwnerProfileSchema` | `username` alfanumerik `3–50` karakter (lowercase); `password` login minimal `4` karakter, dan password CRUD kasir wajib tepat **4 digit angka** (`/^\d{4}$/`). |
+| **Autentikasi & Kasir** | `LoginRequestSchema`, `AdminCreateUserSchema`, `AdminUpdateUserSchema`, `AdminUpdateOwnerProfileSchema`, `OwnerPasswordOtpResponseSchema` | `username` alfanumerik `3–50` karakter (lowercase); `password` login minimal `4` karakter, password CRUD kasir wajib **4 digit angka** (`/^\d{4}$/`), dan perubahan `password` Owner wajib menyertakan `otp_request_id` + `otp_code` 6 digit dari Telegram. |
 | **Pelanggan & Pesanan** | `MembershipTypeSchema` (`'KONCO' \| 'KOMPENI'`), `OrderTypeSchema` (`'DINE_IN' \| 'TAKEAWAY'`) | Default `membership_type = 'KONCO'` dan `order_type = 'DINE_IN'`. |
 | **Diskon & Promosi** | `DiscountScopeSchema`, `DiscountTypeSchema`, `AdminDiscountSchema`, `LocalDiscountSchema` | Jika `scope === 'PRODUCT'`, `product_id` wajib diisi. Jika `discount_type === 'PERCENTAGE'`, nilai wajib $1–100$. `end_at > start_at`. |
 | **Keranjang & Checkout** | `CartItemInputSchema`, `CreateTransactionSchema` | Mendukung item katalog (`product_id`) maupun Menu Custom (`is_custom_item: true`, `custom_name`, `custom_price` integer $> 0$). Jika `is_tempo: true`, wajib `KOMPENI` & `due_date`. Jika `payment_method === 'QRIS'` (atau Tempo ber-DP QRIS), `payment_reference` wajib `/^\d{4}$/`. |

@@ -17,7 +17,7 @@ flowchart LR
     subgraph Edge["CLOUDFLARE WORKERS / VPS (Hono.js API)"]
         API["Hono.js REST Router\n+ Zod Validator + RBAC"]
         NotifPort["INotificationProvider\n(Port Interface)"]
-        D1[("Cloudflare D1 / SQLite\n15 Core, Ledger & Fallback Tables")]
+        D1[("Cloudflare D1 / SQLite\n16 Core, Ledger & Fallback Tables")]
         R2[("Cloudflare R2 / D1 Fallback\nWebP < 40KB")]
         API <--> D1
         API <--> R2
@@ -43,7 +43,7 @@ flowchart LR
 | **Frontend Hosting & Proxy** | Cloudflare Pages (SPA Build + Functions Service Binding `/api/*` $\rightarrow$ `koncoku-api-production`) | Sajikan folder statis `dist/` via Nginx/Caddy + *reverse proxy* `/api` ke server Node/Bun. |
 | **Client Storage** | `Dexie.js` (IndexedDB) + `Zustand` | $100\%$ berjalan di browser klien, tidak ada perubahan kode. |
 | **Backend Compute** | Hono.js di Cloudflare Workers | Gunakan `@hono/node-server` atau adapter Bun di VPS tanpa mengubah rute API. |
-| **Database** | Cloudflare D1 (SQLite Edge, 15 tabel) | Pindahkan skema SQLite ke `better-sqlite3` / `libSQL` di VPS. |
+| **Database** | Cloudflare D1 (SQLite Edge, 16 tabel) | Pindahkan skema SQLite ke `better-sqlite3` / `libSQL` di VPS. |
 | **Object Storage** | Cloudflare R2 (dengan *fallback* otomatis ke tabel D1 `product_images`) | Gunakan endpoint S3-Compatible (MinIO / AWS S3) atau penyimpanan D1/SQLite yang sama. |
 | **Notifikasi** | Telegram Bot API + `wa.me` | Ganti implementasi `INotificationProvider` ke container GOWA (WhatsApp Self-Hosted) atau Fonnte. |
 
@@ -84,7 +84,8 @@ Rute API Hono.js dilarang memanggil URL API Telegram atau WhatsApp secara langsu
 ```typescript
 export interface INotificationProvider {
   sendVoidApprovalRequest(payload: VoidApprovalNotificationPayload): Promise<void>;
-  sendOwnerAuditReceipt(receipt: PublicReceiptData & { totalCostAmount: number; grossProfit: number }): Promise<void>;
+  sendOwnerAuditReceipt(receipt: OwnerAuditReceiptPayload): Promise<void>;
+  sendOwnerPasswordOtp(payload: OwnerPasswordOtpNotificationPayload): Promise<void>;
 }
 ```
 

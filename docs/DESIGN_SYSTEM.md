@@ -75,4 +75,4 @@ Kasir bekerja dalam kondisi antrean ramai. Antarmuka wajib meminimalkan gerakan 
    - **Tab 5 — `Database Customer` (`CUSTOMERS`):** Menampilkan **2 Tabel Terpisah** (`KONCO` dan `KOMPENI`) dengan kolom `Nama Customer`, `No HP`, dan `Total Expenses (Rp)` diurutkan descending.
    - **Tab 6 — `Restock & Stok Opname` (`INVENTORY`):** Form `RESTOCK` / `OPNAME_ADJUST`, form & riwayat belanja mendadak (`expenses` termasuk pembatalan hari ini), serta buku besar `inventory_logs`.
    - **Tab 7 — `Kasir & Absensi` (`CASHIERS`):** Tabel CRUD akun kasir (`Tambah Kasir`, `Edit Username/Password`, `Aktif/Nonaktif`) dan tabel riwayat absensi login & logout kasir.
-   - **Tab 8 — `Profil Owner` (`PROFILE`):** Tampilan & pembaruan mandiri `username`, `name`, dan `password` Owner.
+   - **Tab 8 — `Profil Owner` (`PROFILE`):** Tampilan & pembaruan mandiri `username`, `name`, dan `password` Owner (penggantian `password` memicu modal verifikasi OTP 6 digit yang dikirim via Telegram Owner).
