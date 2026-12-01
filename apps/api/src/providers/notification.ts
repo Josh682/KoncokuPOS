@@ -12,6 +12,13 @@ export interface VoidApprovalNotificationPayload {
   oneClickApproveUrl: string;
 }
 
+export interface OwnerPasswordOtpNotificationPayload {
+  ownerName: string;
+  ownerUsername: string;
+  plainOtpCode: string;
+  expiresAt: number;
+}
+
 export type OwnerAuditReceiptPayload = PublicReceiptData & {
   totalCostAmount: number;
   grossProfit: number;
@@ -20,6 +27,7 @@ export type OwnerAuditReceiptPayload = PublicReceiptData & {
 export interface INotificationProvider {
   sendVoidApprovalRequest(payload: VoidApprovalNotificationPayload): Promise<void>;
   sendOwnerAuditReceipt(receipt: OwnerAuditReceiptPayload): Promise<void>;
+  sendOwnerPasswordOtp(payload: OwnerPasswordOtpNotificationPayload): Promise<void>;
 }
 
 function escapeHtml(value: string): string {
@@ -49,12 +57,27 @@ export class TelegramNotificationProvider implements INotificationProvider {
     private readonly ownerChatId: string
   ) {}
 
+  private async sendHtmlMessage(message: string, contextLabel: string): Promise<void> {
+    if (!this.botToken || !this.ownerChatId) {
+      return;
+    }
+
+    const url = `https://api.telegram.org/bot${this.botToken}/sendMessage`;
+    const response = await fetch(url, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        chat_id: this.ownerChatId,
+        text: message,
+        parse_mode: 'HTML',
+      }),
+    });
+
+    await consumeResponseSafely(response, contextLabel);
+  }
+
   async sendOwnerAuditReceipt(receipt: OwnerAuditReceiptPayload): Promise<void> {
     try {
-      if (!this.botToken || !this.ownerChatId) {
-        return;
-      }
-
       const itemsList = receipt.items
         .map(
           (i) =>
@@ -77,18 +100,7 @@ export class TelegramNotificationProvider implements INotificationProvider {
         `✨ Laba Kotor: <b>Rp ${receipt.grossProfit.toLocaleString('id-ID')}</b>`,
       ].join('\n');
 
-      const url = `https://api.telegram.org/bot${this.botToken}/sendMessage`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: this.ownerChatId,
-          text: message,
-          parse_mode: 'HTML',
-        }),
-      });
-
-      await consumeResponseSafely(response, 'Telegram Audit API');
+      await this.sendHtmlMessage(message, 'Telegram Audit API');
     } catch (err) {
       console.error('Failed to send Telegram audit notification:', err);
     }
@@ -96,10 +108,6 @@ export class TelegramNotificationProvider implements INotificationProvider {
 
   async sendVoidApprovalRequest(payload: VoidApprovalNotificationPayload): Promise<void> {
     try {
-      if (!this.botToken || !this.ownerChatId) {
-        return;
-      }
-
       const itemsList = payload.itemsSummary
         .map((i) => `• ${i.qty}x ${escapeHtml(i.name)} = Rp ${i.subtotal.toLocaleString('id-ID')}`)
         .join('\n');
@@ -118,20 +126,24 @@ export class TelegramNotificationProvider implements INotificationProvider {
         '<i>Berlaku selama 5 menit.</i>',
       ].join('\n');
 
-      const url = `https://api.telegram.org/bot${this.botToken}/sendMessage`;
-      const response = await fetch(url, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          chat_id: this.ownerChatId,
-          text: message,
-          parse_mode: 'HTML',
-        }),
-      });
-
-      await consumeResponseSafely(response, 'Telegram Void API');
+      await this.sendHtmlMessage(message, 'Telegram Void API');
     } catch (err) {
       console.error('Failed to send Telegram void approval notification:', err);
+    }
+  }
+
+  async sendOwnerPasswordOtp(payload: OwnerPasswordOtpNotificationPayload): Promise<void> {
+    try {
+      const message = [
+        '🔐 <b>KODE OTP GANTI PASSWORD OWNER</b>',
+        `👤 Akun: <b>${escapeHtml(payload.ownerName)}</b> (<code>@${escapeHtml(payload.ownerUsername)}</code>)`,
+        `🔑 <b>Kode OTP:</b> <code>${escapeHtml(payload.plainOtpCode)}</code>`,
+        '<i>Masukkan 6 digit kode angka ini pada layar Profil Owner. Berlaku selama 5 menit. Jangan bagikan ke siapa pun.</i>',
+      ].join('\n');
+
+      await this.sendHtmlMessage(message, 'Telegram Owner Password OTP API');
+    } catch (err) {
+      console.error('Failed to send Telegram owner password OTP notification:', err);
     }
   }
 }
@@ -139,6 +151,7 @@ export class TelegramNotificationProvider implements INotificationProvider {
 export class MockNotificationProvider implements INotificationProvider {
   public sentAuditReceipts: OwnerAuditReceiptPayload[] = [];
   public sentVoidApprovals: VoidApprovalNotificationPayload[] = [];
+  public sentOwnerPasswordOtps: OwnerPasswordOtpNotificationPayload[] = [];
 
   async sendOwnerAuditReceipt(receipt: OwnerAuditReceiptPayload): Promise<void> {
     this.sentAuditReceipts.push(receipt);
@@ -148,9 +161,14 @@ export class MockNotificationProvider implements INotificationProvider {
     this.sentVoidApprovals.push(payload);
   }
 
+  async sendOwnerPasswordOtp(payload: OwnerPasswordOtpNotificationPayload): Promise<void> {
+    this.sentOwnerPasswordOtps.push(payload);
+  }
+
   clear() {
     this.sentAuditReceipts = [];
     this.sentVoidApprovals = [];
+    this.sentOwnerPasswordOtps = [];
   }
 }
 

@@ -557,32 +557,59 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
       const { TelegramNotificationProvider } = await import('../src/providers/notification');
       const provider = new TelegramNotificationProvider('invalid_token', 'invalid_chat_id');
 
-      // Should not throw even with invalid token or network error
-      await expect(
-        provider.sendOwnerAuditReceipt({
-          invoice_number: 'KCK-261109-0001',
-          created_at: 1000,
-          status: 'COMPLETED',
-          payment_method: 'CASH',
-          total_amount: 50000,
-          totalCostAmount: 25000,
-          grossProfit: 25000,
-          items: [],
-        })
-      ).resolves.not.toThrow();
+      const origFetch = globalThis.fetch;
+      let callIndex = 0;
+      globalThis.fetch = (async () => {
+        callIndex += 1;
+        if (callIndex === 2) {
+          return {
+            ok: false,
+            status: 401,
+            text: async () => 'Unauthorized',
+          } as unknown as Response;
+        }
+        throw new Error('Network offline');
+      }) as typeof fetch;
 
-      await expect(
-        provider.sendVoidApprovalRequest({
-          invoiceNumber: 'KCK-261109-0001',
-          cashierName: 'Kasir',
-          paymentMethod: 'CASH',
-          totalAmount: 50000,
-          itemsSummary: [],
-          reason: 'Salah menu',
-          plainOtpCode: '123456',
-          oneClickApproveUrl: 'https://example.com/void',
-        })
-      ).resolves.not.toThrow();
+      try {
+        // Should not throw even with invalid token, HTTP errors, or network errors
+        await expect(
+          provider.sendOwnerAuditReceipt({
+            invoice_number: 'KCK-261109-0001',
+            created_at: 1000,
+            status: 'COMPLETED',
+            payment_method: 'CASH',
+            total_amount: 50000,
+            totalCostAmount: 25000,
+            grossProfit: 25000,
+            items: [],
+          })
+        ).resolves.not.toThrow();
+
+        await expect(
+          provider.sendVoidApprovalRequest({
+            invoiceNumber: 'KCK-261109-0001',
+            cashierName: 'Kasir',
+            paymentMethod: 'CASH',
+            totalAmount: 50000,
+            itemsSummary: [],
+            reason: 'Salah menu',
+            plainOtpCode: '123456',
+            oneClickApproveUrl: 'https://example.com/void',
+          })
+        ).resolves.not.toThrow();
+
+        await expect(
+          provider.sendOwnerPasswordOtp({
+            ownerName: 'Owner',
+            ownerUsername: 'owner',
+            plainOtpCode: '654321',
+            expiresAt: Date.now() + 300_000,
+          })
+        ).resolves.not.toThrow();
+      } finally {
+        globalThis.fetch = origFetch;
+      }
     });
 
     it('escapes HTML characters in Telegram messages and consumes response streams on 200 OK', async () => {
@@ -639,12 +666,21 @@ describe('Koncoku POS Stage 2 Backend Edge Core Integration Tests', () => {
           oneClickApproveUrl: 'https://example.com/void-approve?a=1&b=2',
         });
 
+        await provider.sendOwnerPasswordOtp({
+          ownerName: 'Owner <Kedai> & Co',
+          ownerUsername: 'owner<1>',
+          plainOtpCode: '482910',
+          expiresAt: Date.now() + 300_000,
+        });
+
         expect(sentTexts[0]).toContain('PT &lt;Maju&gt; &amp; Jaya');
         expect(sentTexts[0]).toContain('Kopi &lt;Special&gt; &amp; Cream');
         expect(sentTexts[1]).toContain('Kasir &lt;One&gt;');
         expect(sentTexts[1]).toContain('Salah &lt;harga&gt; &amp; qty');
         expect(sentTexts[1]).toContain('https://example.com/void-approve?a=1&amp;b=2');
-        expect(cancelCount).toBe(2);
+        expect(sentTexts[2]).toContain('Owner &lt;Kedai&gt; &amp; Co');
+        expect(sentTexts[2]).toContain('482910');
+        expect(cancelCount).toBe(3);
       } finally {
         globalThis.fetch = origFetch;
       }

@@ -2,6 +2,7 @@
 import { describe, it, expect, beforeEach } from 'vitest';
 import { app } from '../src/index';
 import { createTestDb, type TestD1Database } from './helpers/testDb';
+import { MockNotificationProvider } from '../src/providers/notification';
 import type { Env } from '../src/types';
 
 function decodeJwtPayload(token: string): Record<string, any> {
@@ -15,15 +16,18 @@ function decodeJwtPayload(token: string): Record<string, any> {
 
 describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner Cashier CRUD', () => {
   let testDb: TestD1Database;
+  let mockNotification: MockNotificationProvider;
   let env: Env;
   let executionCtx: ExecutionContext;
 
   beforeEach(() => {
     testDb = createTestDb();
+    mockNotification = new MockNotificationProvider();
     env = {
       DB: testDb.d1,
       SYSTEM_SECRET: 'test_secret_key_stage7_123456',
       NOTIFICATION_PROVIDER: 'mock',
+      NOTIFICATION_PROVIDER_INSTANCE: mockNotification,
     };
     executionCtx = {
       waitUntil: (promise: Promise<unknown>) => {
@@ -336,12 +340,13 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       expect(typeof filteredData.logs[0].logout_at).toBe('number');
     });
 
-    it('allows logged-in OWNER to read and update their own profile (/api/admin/owner/profile)', async () => {
+    it('allows logged-in OWNER to read profile, update name/username without OTP, and strictly enforces 6-digit Telegram OTP for password changes', async () => {
       const ownerLogin = (await (await loginAs('owner', 'owner123')).json()) as any;
       const ownerHeaders = {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${ownerLogin.token}`,
       };
+      const cashierLogin = (await (await loginAs('kasir', '1234')).json()) as any;
 
       // Read own profile
       const getRes = await request('/api/admin/owner/profile', { headers: ownerHeaders });
@@ -350,7 +355,114 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       expect(getData.profile.username).toBe('owner');
       expect(getData.profile.role).toBe('OWNER');
 
-      // Update own username, name & password (issues fresh token and revokes previous owner JWT)
+      // CASHIER is blocked from requesting owner password OTP
+      const cashierOtpRes = await request('/api/admin/owner/profile/password-otp', {
+        method: 'POST',
+        headers: { Authorization: `Bearer ${cashierLogin.token}` },
+      });
+      expect(cashierOtpRes.status).toBe(403);
+
+      // Update name/username ONLY succeeds without OTP and does not revoke session
+      const nameUpdateRes = await request('/api/admin/owner/profile', {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ name: 'Owner Kedai' }),
+      });
+      expect(nameUpdateRes.status).toBe(200);
+      expect(((await nameUpdateRes.json()) as any).profile.name).toBe('Owner Kedai');
+
+      // Attempting to change password WITHOUT Telegram OTP is rejected cleanly (400)
+      const noOtpRes = await request('/api/admin/owner/profile', {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({ password: 'newpass99' }),
+      });
+      expect(noOtpRes.status).toBe(400);
+
+      // Request 6-digit OTP via Telegram
+      const otpReq1 = await request('/api/admin/owner/profile/password-otp', {
+        method: 'POST',
+        headers: ownerHeaders,
+      });
+      expect(otpReq1.status).toBe(201);
+      const otpBody1 = (await otpReq1.json()) as any;
+      expect(otpBody1).not.toHaveProperty('otpCode');
+      expect(otpBody1).not.toHaveProperty('plainOtpCode');
+      expect(typeof otpBody1.otpRequestId).toBe('string');
+      expect(mockNotification.sentOwnerPasswordOtps).toHaveLength(1);
+      expect(mockNotification.sentOwnerPasswordOtps[0]!.plainOtpCode).toMatch(/^\d{6}$/);
+
+      // Requesting a second OTP expires the first one automatically
+      const otpReq2 = await request('/api/admin/owner/profile/password-otp', {
+        method: 'POST',
+        headers: ownerHeaders,
+      });
+      expect(otpReq2.status).toBe(201);
+      const otpBody2 = (await otpReq2.json()) as any;
+      expect(mockNotification.sentOwnerPasswordOtps).toHaveLength(2);
+      const validOtpCode = mockNotification.sentOwnerPasswordOtps[1]!.plainOtpCode;
+
+      const oldOtpRow = testDb.sqlite
+        .prepare('SELECT status FROM owner_password_otp_requests WHERE id = ?')
+        .get(otpBody1.otpRequestId) as { status: string };
+      expect(oldOtpRow.status).toBe('EXPIRED');
+
+      // Wrong OTP code fails (400) and locks out on 5th failed attempt (429)
+      const wrongCode = validOtpCode === '000000' ? '111111' : '000000';
+      for (let i = 1; i <= 4; i++) {
+        const wrongRes = await request('/api/admin/owner/profile', {
+          method: 'PATCH',
+          headers: ownerHeaders,
+          body: JSON.stringify({
+            password: 'newpass99',
+            otp_request_id: otpBody2.otpRequestId,
+            otp_code: wrongCode,
+          }),
+        });
+        expect(wrongRes.status).toBe(400);
+      }
+      const lockoutRes = await request('/api/admin/owner/profile', {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          password: 'newpass99',
+          otp_request_id: otpBody2.otpRequestId,
+          otp_code: wrongCode,
+        }),
+      });
+      expect(lockoutRes.status).toBe(429);
+
+      // Request OTP #3, simulate expiration -> 410 OWNER_PASSWORD_OTP_EXPIRED
+      const otpReq3 = await request('/api/admin/owner/profile/password-otp', {
+        method: 'POST',
+        headers: ownerHeaders,
+      });
+      const otpBody3 = (await otpReq3.json()) as any;
+      const otpCode3 = mockNotification.sentOwnerPasswordOtps[2]!.plainOtpCode;
+      testDb.sqlite
+        .prepare('UPDATE owner_password_otp_requests SET expires_at = ? WHERE id = ?')
+        .run(Date.now() - 1000, otpBody3.otpRequestId);
+
+      const expiredRes = await request('/api/admin/owner/profile', {
+        method: 'PATCH',
+        headers: ownerHeaders,
+        body: JSON.stringify({
+          password: 'newpass99',
+          otp_request_id: otpBody3.otpRequestId,
+          otp_code: otpCode3,
+        }),
+      });
+      expect(expiredRes.status).toBe(410);
+
+      // Request fresh OTP #4 and complete password + username + name update
+      const otpReq4 = await request('/api/admin/owner/profile/password-otp', {
+        method: 'POST',
+        headers: ownerHeaders,
+      });
+      expect(otpReq4.status).toBe(201);
+      const otpBody4 = (await otpReq4.json()) as any;
+      const otpCode4 = mockNotification.sentOwnerPasswordOtps[3]!.plainOtpCode;
+
       const patchRes = await request('/api/admin/owner/profile', {
         method: 'PATCH',
         headers: ownerHeaders,
@@ -358,6 +470,8 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
           username: 'owner.utama',
           password: 'newpass99',
           name: 'Owner Baru',
+          otp_request_id: otpBody4.otpRequestId,
+          otp_code: otpCode4,
         }),
       });
       expect(patchRes.status).toBe(200);
@@ -365,6 +479,21 @@ describe('Stage 7 (M7.3) — Username/Password Auth, Silent Attendance, & Owner 
       expect(patchData.profile.username).toBe('owner.utama');
       expect(patchData.profile.name).toBe('Owner Baru');
       expect(typeof patchData.token).toBe('string');
+
+      // Replaying the same consumed OTP fails (409 OTP_ALREADY_USED) even with fresh token
+      const replayRes = await request('/api/admin/owner/profile', {
+        method: 'PATCH',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${patchData.token}`,
+        },
+        body: JSON.stringify({
+          password: 'anotherpass',
+          otp_request_id: otpBody4.otpRequestId,
+          otp_code: otpCode4,
+        }),
+      });
+      expect(replayRes.status).toBe(409);
 
       // Previous JWT is revoked immediately (401); fresh token continues working (200)
       expect((await request('/api/admin/owner/profile', { headers: ownerHeaders })).status).toBe(401);

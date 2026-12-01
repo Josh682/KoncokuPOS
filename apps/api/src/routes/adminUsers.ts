@@ -5,9 +5,12 @@ import {
   AdminUpdateUserSchema,
   AttendanceQuerySchema,
   hashPassword,
+  hashOtp,
+  generateOtp6,
   generateUUIDv7,
   type PublicUser,
   type AttendanceLogEntity,
+  type OwnerPasswordOtpRequestEntity,
 } from '@koncoku/shared';
 import type { AppContext } from '../types';
 import {
@@ -15,9 +18,12 @@ import {
   createAuthToken,
   resolveJwtSecret,
 } from '../middleware/auth';
+import { getNotificationProvider } from '../providers/notification';
 import { errorResponse } from '../utils/errors';
 
 export const adminUsersRouter = new Hono<AppContext>();
+const MAX_OWNER_OTP_ATTEMPTS = 5;
+const OWNER_PASSWORD_OTP_TTL_MS = 300_000; // 5 menit (selaras dengan mekanisme void)
 
 function isUniqueUsernameError(err: unknown): boolean {
   const msg = String((err as Error)?.message || '');
@@ -383,8 +389,88 @@ adminUsersRouter.get('/owner/profile', async (c) => {
 });
 
 /**
+ * POST /api/admin/owner/profile/password-otp
+ * Generates a 6-digit OTP, stores its SHA-256 hash in owner_password_otp_requests (5m TTL),
+ * and sends the code to Owner via Telegram before allowing password updates.
+ */
+adminUsersRouter.post('/owner/profile/password-otp', async (c) => {
+  const currentUser = c.get('user');
+  if (!currentUser) {
+    return errorResponse(c, 401, 'UNAUTHORIZED', 'Sesi tidak ditemukan');
+  }
+
+  const existing = await c.env.DB
+    .prepare(
+      `SELECT id, username, name, role, is_active, created_at
+       FROM users
+       WHERE id = ? AND role = 'OWNER' AND is_active = 1`
+    )
+    .bind(currentUser.id)
+    .first<PublicUser>();
+
+  if (!existing) {
+    return errorResponse(c, 404, 'USER_NOT_FOUND', 'Profil owner tidak ditemukan');
+  }
+
+  if (
+    c.env.NODE_ENV === 'production' &&
+    !c.env.NOTIFICATION_PROVIDER_INSTANCE &&
+    (!c.env.TELEGRAM_BOT_TOKEN || !c.env.TELEGRAM_OWNER_CHAT_ID)
+  ) {
+    return errorResponse(
+      c,
+      503,
+      'TELEGRAM_NOT_CONFIGURED',
+      'Bot Telegram Owner belum dikonfigurasi sehingga kode OTP tidak dapat dikirim'
+    );
+  }
+
+  const otpCode = generateOtp6();
+  const otpHash = await hashOtp(otpCode);
+  const now = Date.now();
+  const expiresAt = now + OWNER_PASSWORD_OTP_TTL_MS;
+  const otpRequestId = generateUUIDv7();
+
+  await c.env.DB.batch([
+    c.env.DB
+      .prepare(
+        `UPDATE owner_password_otp_requests
+         SET status = 'EXPIRED', resolved_at = ?
+         WHERE user_id = ? AND status = 'PENDING'`
+      )
+      .bind(now, existing.id),
+    c.env.DB
+      .prepare(
+        `INSERT INTO owner_password_otp_requests (
+           id, user_id, otp_hash, otp_attempts, status, expires_at, created_at
+         ) VALUES (?, ?, ?, 0, 'PENDING', ?, ?)`
+      )
+      .bind(otpRequestId, existing.id, otpHash, expiresAt, now),
+  ]);
+
+  const notificationProvider =
+    c.get('notificationProvider') || getNotificationProvider(c.env);
+  await notificationProvider.sendOwnerPasswordOtp({
+    ownerName: existing.name,
+    ownerUsername: existing.username,
+    plainOtpCode: otpCode,
+    expiresAt,
+  });
+
+  // NEVER expose plainOtpCode in the HTTP response!
+  return c.json(
+    {
+      otpRequestId,
+      expiresAt,
+    },
+    201
+  );
+});
+
+/**
  * PATCH /api/admin/owner/profile
  * Updates the currently logged-in OWNER's own username, name, and/or password.
+ * Changing password strictly requires a valid 6-digit OTP delivered via Telegram.
  */
 adminUsersRouter.patch('/owner/profile', async (c) => {
   const currentUser = c.get('user');
@@ -442,6 +528,122 @@ adminUsersRouter.patch('/owner/profile', async (c) => {
     }
   }
 
+  let verifiedOtp: { requestId: string; otpHash: string; now: number } | null = null;
+  if (updates.password !== undefined) {
+    if (!updates.otp_request_id || !updates.otp_code) {
+      return errorResponse(
+        c,
+        400,
+        'OTP_REQUIRED',
+        'Kode OTP 6 digit dari Telegram wajib dimasukkan untuk mengganti password owner'
+      );
+    }
+
+    const otpReq = await c.env.DB
+      .prepare(
+        `SELECT * FROM owner_password_otp_requests
+         WHERE id = ? AND user_id = ?`
+      )
+      .bind(updates.otp_request_id, existing.id)
+      .first<OwnerPasswordOtpRequestEntity>();
+
+    if (!otpReq) {
+      return errorResponse(
+        c,
+        404,
+        'NOT_FOUND',
+        'Permohonan OTP ganti password tidak ditemukan. Silakan minta kode baru.'
+      );
+    }
+
+    if (otpReq.status === 'APPROVED') {
+      return errorResponse(
+        c,
+        409,
+        'OTP_ALREADY_USED',
+        'Kode OTP sudah pernah digunakan. Silakan minta kode baru.'
+      );
+    }
+
+    const now = Date.now();
+    if (otpReq.status === 'EXPIRED' || now > otpReq.expires_at) {
+      if (otpReq.status === 'PENDING') {
+        await c.env.DB
+          .prepare(
+            `UPDATE owner_password_otp_requests
+             SET status = 'EXPIRED', resolved_at = ?
+             WHERE id = ? AND status = 'PENDING'`
+          )
+          .bind(now, otpReq.id)
+          .run();
+      }
+      return errorResponse(
+        c,
+        410,
+        'OWNER_PASSWORD_OTP_EXPIRED',
+        'Kode OTP telah kedaluwarsa (batas waktu 5 menit). Silakan kirim ulang kode OTP.'
+      );
+    }
+
+    if (otpReq.status === 'REJECTED') {
+      return errorResponse(
+        c,
+        429,
+        'TOO_MANY_ATTEMPTS',
+        'Terlalu banyak percobaan OTP salah. Silakan kirim ulang kode OTP.'
+      );
+    }
+
+    if (otpReq.status !== 'PENDING') {
+      return errorResponse(
+        c,
+        400,
+        'VALIDATION_ERROR',
+        `Permohonan OTP berstatus '${otpReq.status}' tidak dapat diproses`
+      );
+    }
+
+    const inputHash = await hashOtp(updates.otp_code);
+    if (inputHash !== otpReq.otp_hash) {
+      const attemptRow = await c.env.DB
+        .prepare(
+          `UPDATE owner_password_otp_requests
+           SET otp_attempts = otp_attempts + 1
+           WHERE id = ? AND status = 'PENDING'
+           RETURNING otp_attempts`
+        )
+        .bind(otpReq.id)
+        .first<{ otp_attempts: number }>();
+
+      const attempts = attemptRow?.otp_attempts ?? 1;
+      if (attempts >= MAX_OWNER_OTP_ATTEMPTS) {
+        await c.env.DB
+          .prepare(
+            `UPDATE owner_password_otp_requests
+             SET status = 'REJECTED', resolved_at = ?
+             WHERE id = ? AND status = 'PENDING'`
+          )
+          .bind(now, otpReq.id)
+          .run();
+        return errorResponse(
+          c,
+          429,
+          'TOO_MANY_ATTEMPTS',
+          'Terlalu banyak percobaan OTP salah. Silakan minta kode OTP baru.'
+        );
+      }
+
+      return errorResponse(
+        c,
+        400,
+        'INVALID_OTP',
+        `Kode OTP yang dimasukkan tidak sesuai (sisa percobaan: ${MAX_OWNER_OTP_ATTEMPTS - attempts})`
+      );
+    }
+
+    verifiedOtp = { requestId: otpReq.id, otpHash: otpReq.otp_hash, now };
+  }
+
   const setClauses: string[] = [];
   const bindings: unknown[] = [];
 
@@ -461,13 +663,58 @@ adminUsersRouter.patch('/owner/profile', async (c) => {
     nextTokenVersion += 1;
   }
 
-  bindings.push(currentUser.id);
-
   try {
-    await c.env.DB
-      .prepare(`UPDATE users SET ${setClauses.join(', ')} WHERE id = ? AND role = 'OWNER'`)
-      .bind(...bindings)
-      .run();
+    if (verifiedOtp) {
+      const batchResults = await c.env.DB.batch([
+        c.env.DB
+          .prepare(
+            `UPDATE users
+             SET ${setClauses.join(', ')}
+             WHERE id = ? AND role = 'OWNER'
+               AND EXISTS (
+                 SELECT 1 FROM owner_password_otp_requests
+                 WHERE id = ? AND user_id = ? AND status = 'PENDING'
+                   AND expires_at >= ? AND otp_hash = ?
+               )`
+          )
+          .bind(
+            ...bindings,
+            currentUser.id,
+            verifiedOtp.requestId,
+            existing.id,
+            verifiedOtp.now,
+            verifiedOtp.otpHash
+          ),
+        c.env.DB
+          .prepare(
+            `UPDATE owner_password_otp_requests
+             SET status = 'APPROVED', resolved_at = ?
+             WHERE id = ? AND user_id = ? AND status = 'PENDING'
+               AND expires_at >= ? AND otp_hash = ?`
+          )
+          .bind(
+            verifiedOtp.now,
+            verifiedOtp.requestId,
+            existing.id,
+            verifiedOtp.now,
+            verifiedOtp.otpHash
+          ),
+      ]);
+
+      if ((batchResults[1]?.meta?.changes ?? 0) === 0) {
+        return errorResponse(
+          c,
+          409,
+          'OTP_ALREADY_USED',
+          'Kode OTP sudah digunakan atau tidak lagi berlaku. Silakan minta kode baru.'
+        );
+      }
+    } else {
+      await c.env.DB
+        .prepare(`UPDATE users SET ${setClauses.join(', ')} WHERE id = ? AND role = 'OWNER'`)
+        .bind(...bindings, currentUser.id)
+        .run();
+    }
   } catch (err: unknown) {
     if (isUniqueUsernameError(err)) {
       return errorResponse(
