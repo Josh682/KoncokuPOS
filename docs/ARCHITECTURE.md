@@ -17,8 +17,8 @@ flowchart LR
     subgraph Edge["CLOUDFLARE WORKERS / VPS (Hono.js API)"]
         API["Hono.js REST Router\n+ Zod Validator + RBAC"]
         NotifPort["INotificationProvider\n(Port Interface)"]
-        D1[("Cloudflare D1 / SQLite\n11 Core & Append-Only Tables")]
-        R2[("Cloudflare R2 / S3\nWebP < 40KB")]
+        D1[("Cloudflare D1 / SQLite\n15 Core, Ledger & Fallback Tables")]
+        R2[("Cloudflare R2 / D1 Fallback\nWebP < 40KB")]
         API <--> D1
         API <--> R2
         API --> NotifPort
@@ -40,11 +40,11 @@ flowchart LR
 
 | Layer | Implementasi Forever-Free | Jalur Migrasi VPS (Zero Business Logic Change) |
 | :--- | :--- | :--- |
-| **Frontend Hosting** | Cloudflare Pages (SPA Build) | Sajikan folder statis `dist/` via Nginx atau Caddy. |
+| **Frontend Hosting & Proxy** | Cloudflare Pages (SPA Build + Functions Service Binding `/api/*` $\rightarrow$ `koncoku-api-production`) | Sajikan folder statis `dist/` via Nginx/Caddy + *reverse proxy* `/api` ke server Node/Bun. |
 | **Client Storage** | `Dexie.js` (IndexedDB) + `Zustand` | $100\%$ berjalan di browser klien, tidak ada perubahan kode. |
 | **Backend Compute** | Hono.js di Cloudflare Workers | Gunakan `@hono/node-server` atau adapter Bun di VPS tanpa mengubah rute API. |
-| **Database** | Cloudflare D1 (SQLite Edge) | Pindahkan skema SQLite ke `better-sqlite3` / `libSQL` di VPS. |
-| **Object Storage** | Cloudflare R2 | Gunakan endpoint S3-Compatible (MinIO / AWS S3). |
+| **Database** | Cloudflare D1 (SQLite Edge, 15 tabel) | Pindahkan skema SQLite ke `better-sqlite3` / `libSQL` di VPS. |
+| **Object Storage** | Cloudflare R2 (dengan *fallback* otomatis ke tabel D1 `product_images`) | Gunakan endpoint S3-Compatible (MinIO / AWS S3) atau penyimpanan D1/SQLite yang sama. |
 | **Notifikasi** | Telegram Bot API + `wa.me` | Ganti implementasi `INotificationProvider` ke container GOWA (WhatsApp Self-Hosted) atau Fonnte. |
 
 ---
@@ -94,10 +94,10 @@ export interface INotificationProvider {
 1. **Autentikasi Username & Password:**
    - Seluruh pengguna (`CASHIER` dan `OWNER`) login melalui `POST /api/auth/login` menggunakan `username` (unik, *case-insensitive*) dan `password` (khusus akun `CASHIER`, password ditetapkan tepat **4 digit angka** `/^\d{4}$/`).
    - Verifikasi menggunakan Web Crypto `PBKDF2-SHA256` dengan salt acak 16-byte per user (`pbkdf2_sha256$<iter>$<salt>$<hash>`, default `10.000` iterasi yang dapat diubah tanpa migrasi) dan perbandingan *constant-time*.
-   - **Masa Berlaku Token JWT:** Token `CASHIER` kedaluwarsa **12 jam** setelah login (memastikan kasir login ulang tiap shift untuk mencatat absensi); token `OWNER` berlaku **7 hari**.
+   - **Masa Berlaku & Pencabutan JWT:** Token `CASHIER` berlaku **12 jam**, token `OWNER` berlaku **7 hari**. Setiap token menyematkan klaim `tv` (`token_version`) sehingga perubahan password atau penonaktifan akun langsung mencabut seluruh sesi lama seketika.
 2. **Pencatatan Absensi Kasir Otomatis (*Silent Attendance*):**
-   - Setiap kali pengguna dengan `role === 'CASHIER'` berhasil login, *backend* secara otomatis menyisipkan baris ke tabel `attendance_logs` (`user_id`, `username_snapshot`, `name_snapshot`, `login_at`).
-   - **Aturan Silent:** Respons login ke kasir dan antarmuka kasir **dilarang** menampilkan *toast*, *banner*, atau indikator apa pun bahwa jam login sedang dicatat. Data absensi ini eksklusif hanya dapat dilihat oleh `OWNER` di halaman Back-Office.
+   - Saat akun `CASHIER` login (`POST /api/auth/login`), server menyisipkan baris ke `attendance_logs` (`login_at`); saat logout (`POST /api/auth/logout`), server mengisi `logout_at`.
+   - **Aturan Silent:** Respons login/logout dan antarmuka kasir **dilarang** menampilkan *toast*, *banner*, atau indikator apa pun bahwa jam kerja sedang dicatat. Data absensi eksklusif hanya dapat dilihat oleh `OWNER`.
 3. **Tata Kelola Akun & Hak Akses:**
-   - `CASHIER`: Membaca katalog & diskon, memilih tipe pesanan (`DINE_IN` / `TAKEAWAY`) & membership pelanggan (`KONCO` / `KOMPENI`), menambah *Menu Custom* (1x keranjang), mencatat pengeluaran mendadak (`POST /api/expenses`), mengatur ketersediaan stok shift, serta mengajukan *void*. **Dilarang** mengelola akun user, melihat HPP (`cost_price`), atau melihat log absensi.
-   - `OWNER`: Memiliki seluruh akses `CASHIER`, ditambah **CRUD akun kasir** (`/api/admin/users` — kasir tanpa histori dihapus permanen, sedangkan kasir dengan histori dinonaktifkan via *soft-delete* `is_active = 0`; akun `OWNER` tidak dapat diubah/dihapus via API ini), manajemen diskon/promosi, *bulk import* menu via Excel, *export raw report* ke Excel, grafik analitik, tabel pelanggan `KONCO` vs `KOMPENI`, dan laporan absensi kasir.
+   - `CASHIER`: Membaca katalog & diskon, memilih tipe pesanan (`DINE_IN` / `TAKEAWAY`) & membership pelanggan (`KONCO` / `KOMPENI`), penjualan Tempo khusus `KOMPENI` & manajemen piutang (`/receivables`), menambah *Menu Custom* (1x keranjang), mencatat/membatalkan pengeluaran mendadak hari ini (`expenses`), mengatur ketersediaan stok shift, serta mengajukan *void*. **Dilarang** mengelola akun user, melihat HPP (`cost_price`), atau melihat log absensi.
+   - `OWNER`: Memiliki seluruh akses `CASHIER`, ditambah **CRUD akun kasir & profil Owner** (`/api/admin/users`, `/api/admin/owner/profile`), manajemen diskon/promosi, *bulk import* menu via Excel, *export raw report* ke Excel, grafik analitik, tabel pelanggan `KONCO` vs `KOMPENI`, dan laporan absensi kasir.

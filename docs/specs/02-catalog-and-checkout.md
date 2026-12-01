@@ -4,7 +4,7 @@
 1. **7 Kategori Produk (+ Filter Virtual `ALL`):**
    - `ALL`, `COFFEE`, `NON_COFFEE`, `MANUAL_BREW`, `SNACK`, `ROASTED_BEANS`, `RAW_MATERIAL`, `TOOLS`.
 2. **Sinkronisasi Katalog, Diskon, & Pelanggan (`GET /api/catalog/sync?version=X`):**
-   - Jika `X == catalog_version` di `system_meta`, server mengembalikan `304 Not Modified`.
+   - Memerlukan autentikasi (`CASHIER` atau `OWNER`). Jika `X == catalog_version` di `system_meta`, server mengembalikan `304 Not Modified`.
    - Jika berbeda, server mengembalikan `{ version, products, discounts, customers }` untuk disimpan ke `Dexie.js` (`KoncokuLocalDB`).
 3. **Ketersediaan Menu & Stok Shift (`PATCH /api/catalog/products/:id/availability`):**
    - Kasir maupun Owner dapat mengubah `is_available` (`0 | 1`) dan `stock_qty` saat buka shift atau bahan habis.
@@ -45,10 +45,11 @@ Suatu diskon di tabel `discounts` dianggap **Aktif** pada waktu transaksi $t$ ji
 3. **Pilihan Tipe Pembelian (`order_type`) & Membership Customer (`membership_type`):**
    - Kasir memilih `order_type`: **`'DINE_IN'`** (Default) atau **`'TAKEAWAY'`**.
    - Kasir memilih `membership_type`: **`'KONCO'`** (Perseorangan — Default) atau **`'KOMPENI'`** (Owner toko kopi B2B).
+   - Pada UI kasir (`cartStore` & `ActiveCartPanel`), memilih **`KOMPENI`** otomatis mengunci `order_type = 'DINE_IN'` dan membuka opsi penjualan **Tempo** (`is_tempo`).
 
 ---
 
-## 4. Metode Pembayaran & Kewajiban Kode 4 Digit QRIS
+## 4. Metode Pembayaran, Tempo, & Kewajiban Kode 4 Digit QRIS
 1. **`QRIS` (Wajib 4 Digit Kode Referensi):**
    - `payment_reference` **WAJIB diisi** tepat **4 digit angka terakhir** kode referensi/RRN transaksi QRIS (`regex: /^\d{4}$/`). Request ditolak (`400 VALIDATION_ERROR`) jika kosong atau bukan 4 digit angka.
    - `cash_received = total_amount` dan `change_amount = 0`.
@@ -56,6 +57,9 @@ Suatu diskon di tabel `discounts` dianggap **Aktif** pada waktu transaksi $t$ ji
    - Wajib menyertakan `cash_received >= total_amount`, dengan `change_amount = cash_received - total_amount`.
 3. **`TRANSFER`:**
    - `cash_received = total_amount`, `change_amount = 0`, dan `payment_reference` opsional.
+4. **`TEMPO` (Piutang — Khusus Pelanggan `KOMPENI`):**
+   - Diaktifkan lewat toggle `is_tempo: true` (atau `payment_method: 'TEMPO'`). Wajib menyertakan `customer.name`, `customer.membership_type === 'KOMPENI'`, dan `due_date` (`YYYY-MM-DD`).
+   - Mendukung uang muka opsional (`0 <= down_payment_amount < total_amount`) via `CASH`, `QRIS` (wajib 4 digit `payment_reference` jika `down_payment_amount > 0`), atau `TRANSFER`. Jika `down_payment_amount > 0`, server otomatis mencatat baris pembuka pada tabel `receivable_payments`.
 
 ---
 
@@ -66,6 +70,7 @@ Suatu diskon di tabel `discounts` dianggap **Aktif** pada waktu transaksi $t$ ji
    - Untuk setiap baris **Menu Custom** (`is_custom_item === true`): validasi `custom_price` sebagai `INTEGER > 0`, set `product_id = NULL`, `sku_snapshot = 'CUSTOM'`, `category_snapshot = 'CUSTOM'`, `base_price_snapshot = custom_price`, `sell_price_snapshot = custom_price`, dan `cost_price_snapshot = 0`.
    - Hitung potongan diskon `CART` aktif (jika `discount_id` dikirim atau diskon keranjang aktif berlaku), lalu kunci `subtotal_before_discount`, `discount_amount`, dan `total_amount`.
 3. **Eksekusi `db.batch()` Atomik di D1:**
+   - Naikkan counter harian `invoice_counters` (`YYMMDD` WIB) secara atomik untuk menghasilkan nomor invoice `KCK-YYMMDD-XXXX`.
    - *Upsert* `customers` beserta `membership_type` (`'KONCO'` / `'KOMPENI'`).
-   - Simpan header `transactions` (`order_type`, `customer_membership_snapshot`, `status = 'COMPLETED'`, `order_status = 'PROCESSING'`) dan baris `transaction_items`.
+   - Simpan header `transactions` (`order_type`, `customer_membership_snapshot`, `due_date`, `status = 'COMPLETED'`, `order_status = 'PROCESSING'`) dan baris `transaction_items` (plus baris DP awal di `receivable_payments` bila Tempo dengan DP $> 0$).
    - Potong `stock_qty` untuk item katalog `TRACKED_STOCK`, catat `SALE` di `inventory_logs`, dan naikkan `catalog_version`.

@@ -39,9 +39,9 @@ sequenceDiagram
 ---
 
 ## 2. Aturan Keamanan Void & Jurnal Balik
-1. **Kerahasiaan OTP & Token:**
-   - Database `void_requests` hanya menyimpan hasil hash SHA-256 (`otp_hash` dan `token_hash`) dengan masa berlaku `expires_at = created_at + 300_000` ($5\text{ menit}$).
-   - **DILARANG KERAS** mengembalikan `otp_code` atau `approval_token` mentah ke browser kasir.
+1. **Kerahasiaan OTP & Pembatasan Brute-Force:**
+   - Database `void_requests` hanya menyimpan hasil hash SHA-256 (`otp_hash` dan `token_hash`) dengan masa berlaku `expires_at = created_at + 300_000` ($5\text{ menit}$) serta penghitung `otp_attempts`.
+   - **DILARANG KERAS** mengembalikan `otp_code` atau `approval_token` mentah ke browser kasir. Nota berstatus `VOID_PENDING` / `VOIDED` diblokir dari pencatatan pembayaran piutang baru.
 2. **Mitigasi Bot Link Preview (Anti-Prefetch Bug):**
    - Rute `GET /api/void/approve-info?token=...` **DILARANG** mengubah status database. Pembatalan hanya dieksekusi saat tombol konfirmasi memanggil `POST /api/void/approve-one-click`.
 3. **Jurnal Balik Inventori & CRM Saat Void Disetujui:**
@@ -63,4 +63,4 @@ Karena Koncoku beroperasi sebagai *Coffeeshop* sekaligus *B2B Supplier* untuk to
    - Saat kasir mengetik $\ge 4\text{ digit}$ nomor WA, *auto-complete* dari tabel `customers` di `Dexie.js` mengisi otomatis `Nama Pelanggan` beserta pilihan `membership_type` (`KONCO` / `KOMPENI`).
    - Saat *checkout*, sistem melakukan *upsert* pada tabel `customers` (memperbarui `name`, `membership_type`, `visit_count + 1`, `total_spent + total_amount`, dan `last_visit_at`) serta menyimpan `customer_membership_snapshot` pada tabel `transactions`.
 3. **Struk Digital Web (`/r/:invoice_number`) & Deep-Link WhatsApp:**
-   - Menampilkan Nomor Invoice, Waktu, Kasir, Tipe Pesanan (`Dine In` / `Takeaway`), Nama & Membership Pelanggan (`Konco` / `Kompeni`), rincian item (termasuk harga coret diskon & *Menu Custom*), potongan diskon keranjang, Total Bayar, dan Metode Bayar (**tanpa** membocorkan `cost_price`).
+   - Menampilkan Nomor Invoice, Waktu, Kasir, Tipe Pesanan (`Dine In` / `Takeaway`), Nama Pelanggan, rincian item (termasuk harga coret diskon & *Menu Custom*), potongan diskon keranjang, Total Bayar, status Tempo (`due_date`, `paid_amount`, `remaining_amount` jika berlaku), dan Metode Bayar (**tanpa** membocorkan `cost_price` maupun badge internal membership di struk pelanggan).

@@ -32,24 +32,22 @@ Kasir bekerja dalam kondisi antrean ramai. Antarmuka wajib meminimalkan gerakan 
 1. **Bar Aksi Cepat Header Kasir:**
    - **`+ Menu Custom`**: Membuka modal input cepat untuk menambahkan item *off-menu* (`Nama Menu` & `Harga Jual Rp`) yang hanya berlaku untuk **1 keranjang aktif** saat ini.
    - **`+ Belanja Mendadak`**: Membuka modal pencatatan pengeluaran darurat tengah shift (contoh: beli es batu/galon).
-   - **`Stok Shift`** & **`Riwayat & Antrean`**: Kontrol ketersediaan menu shift & navigasi ke `/orders`.
+   - **`Stok Shift`**, **`Antrean & Riwayat`** (`/orders`), dan **`Piutang`** (`/receivables`): Kontrol ketersediaan menu shift serta navigasi cepat ke antrean bar dan daftar piutang Tempo.
 2. **Grid Kartu Produk & Visualisasi Harga Coret (Diskon):**
    - Jika produk memiliki diskon `PRODUCT` yang sedang aktif (`now` berada di antara `start_at` dan `end_at`), kartu produk wajib menampilkan:
      - *Badge* diskon berwarna ungu/oranye di sudut atas (contoh: `"Hemat 20%"` atau `"-Rp 3.000"`).
      - **Harga asli dicoret** (`line-through text-slate-400 text-xs`: `Rp 18.000`) tepat di atas/samping **Harga setelah diskon** (`font-bold text-emerald-600`: `Rp 15.000`).
 
-### 2.2. Panel Kanan ($35\%$ Lebar): Keranjang, Membership, & Validasi QRIS
-1. **Pemilih Tipe Pembelian (`order_type`):**
-   - *Segmented toggle* di atas daftar item: **`DINE_IN` (Makan di Tempat — Default)** atau **`TAKEAWAY` (Bungkus)**.
-2. **Form Pelanggan & Membership (`KONCO` vs `KOMPENI`):**
-   - Pilihan jenis membership pelanggan:
-     - **`KONCO` (Default):** Pelanggan perseorangan.
-     - **`KOMPENI`:** Pelanggan B2B / *owner* toko kopi lain.
+### 2.2. Panel Kanan ($35\%$ Lebar): Keranjang, Membership, Tempo, & Validasi QRIS
+1. **Pemilih Tipe Pembelian (`order_type`) & Membership (`KONCO` vs `KOMPENI`):**
+   - *Segmented toggle* di atas form pelanggan: **`DINE_IN` (Makan di Tempat — Default)** atau **`TAKEAWAY` (Bungkus)**.
+   - Pilihan jenis membership: **`KONCO`** (Perseorangan — Default) atau **`KOMPENI`** (B2B / *owner* toko kopi lain). Memilih `KOMPENI` otomatis mengunci `order_type = 'DINE_IN'` (tombol `Takeaway` dinonaktifkan) serta menampilkan toggle **`Penjualan Tempo`**.
    - Saat kasir mengetik $\ge 4\text{ digit}$ nomor WA dan memilih pelanggan dari *auto-complete* `Dexie.js`, kolom `Nama` dan pilihan `Membership` (`KONCO`/`KOMPENI`) otomatis terisi.
-3. **Pemilih Metode Bayar & Kewajiban 4 Digit QRIS:**
-   - **`QRIS`:** Input **`4 Digit Terakhir Kode Referensi QRIS`** bersifat **WAJIB (`required`, tepat 4 digit angka)**. Tombol Bayar dinonaktifkan hingga 4 digit terisi.
+2. **Pemilih Metode Bayar, Tempo, & Kewajiban 4 Digit QRIS:**
+   - **`QRIS`:** Input **`4 Digit Terakhir Kode Referensi QRIS`** bersifat **WAJIB (`required`, tepat 4 digit angka)**. Tombol Bayar dinonaktifkan hingga 4 digit terisi (juga berlaku jika Tempo memakai DP via QRIS $> 0$).
    - **`CASH`:** Tombol nominal cepat (**Uang Pas**, **Rp 50.000**, **Rp 100.000**) & kalkulasi kembalian *real-time*.
    - **`TRANSFER`:** Menampilkan info rekening *Owner* & input referensi opsional.
+   - **`Tempo (Piutang — Khusus KOMPENI)`:** Menyediakan input `Tanggal Jatuh Tempo` (`due_date` wajib) dan `Uang Muka / DP` opsional via `CASH`, `QRIS`, atau `TRANSFER`.
 
 ---
 
@@ -69,19 +67,12 @@ Kasir bekerja dalam kondisi antrean ramai. Antarmuka wajib meminimalkan gerakan 
 
 1. **Halaman Login Terpadu (`Username` & `Password`):**
    - Form bersih dengan input `Username` dan `Password`. Untuk kasir, proses pencatatan jam masuk ke `attendance_logs` berjalan 100% di latar belakang (**dilarang menampilkan pesan/indikator bahwa absensi dicatat**).
-2. **Dashboard Back-Office Owner (`/owner` — 6 Modul Navigasi):**
-   - **Tab 1 — Analitik Grafik & Export Laporan Raw:**
-     - **Bar Filter Global Analitik:** Dropdown `Periode` (**`Mingguan` [Default]**, `Bulanan`, `Tahunan`), `Kategori` (**`Semua Kategori` [Default]** / 7 Kategori), dan `Item` (**`Semua Item` [Default]** / Produk spesifik). Mengubah satu filter langsung memperbarui seluruh diagram secara reaktif.
-     - **Diagram Pie Chart:** Proporsi penjualan per item.
-     - **Diagram Garis (Line Chart):** Menampilkan 3 kurva waktu: **Omzet** (hijau), **Pengeluaran** (merah: HPP + belanja mendadak), dan **Net Margin** (biru).
-     - **Panel Export Excel Raw:** Pemilih `Tanggal Awal` & `Tanggal Akhir` + tombol **"Download Excel Raw (.xlsx)"** yang menghasilkan tabel 10 kolom (`Tanggal & Waktu`, `SKU`, `Nama Item`, `Qty`, `Penjualan Rp`, `HPP`, `Net Margin`, `Nama Pelanggan`, `Membership Type`, `Transaction ID`).
-   - **Tab 2 — Katalog Menu & Import Excel:**
-     - Tabel produk + tombol **"Import Excel (.xlsx)"** (menerima kolom `SKU`, `Nama Item`, `Kategori`, `Jenis penyimpanan`, `HPP`, serta opsional `Harga Jual`) dengan pratinjau validasi sebelum disimpan.
-   - **Tab 3 — Diskon & Promosi:**
-     - Form tambah/edit diskon: cakupan (`Per Menu` / `Per Keranjang`), tipe (`Rupiah` / `Persen`), nilai diskon, pemilih menu (jika Per Menu), dan rentang tanggal periode aktif.
-   - **Tab 4 — Database Customer (`KONCO` & `KOMPENI`):**
-     - Menampilkan **2 Tabel Terpisah**: Tabel 1 khusus pelanggan **KONCO** dan Tabel 2 khusus pelanggan **KOMPENI**. Kolom wajib: `Nama Customer`, `No HP`, dan `Total Expenses (Rp)` yang diurutkan dari nominal terbesar (`DESC`).
-   - **Tab 5 — Inventori & Pengeluaran Mendadak:**
-     - Form `RESTOCK` / `OPNAME_ADJUST`, form & tabel pengeluaran mendadak (`expenses`), serta buku besar `inventory_logs`.
-   - **Tab 6 — Akun Kasir & Laporan Absensi:**
-     - Tabel CRUD akun kasir (`Tambah Kasir`, `Edit Username/Password`, `Aktif/Nonaktif`) dan tabel riwayat absensi login kasir (`Nama Kasir`, `Username`, `Waktu Login`).
+2. **Dashboard Back-Office Owner (`/owner` — 8 Modul Tab Navigasi):**
+   - **Tab 1 — `Ringkasan Laba & HPP` (`REPORTS`):** Filter tanggal global WIB (`7 Hari`, `28 Hari`, `12 Bulan`, atau rentang kustom), kartu Bento Omzet / Total Pengeluaran / Hero Net Margin, waterfall laba, rincian pembayaran (klik untuk *cross-filter*), **Panel Export Excel Raw** 10 kolom, **Diagram Pie Chart** & **Line Chart** (`Omzet`, `Pengeluaran`, `Net Margin`).
+   - **Tab 2 — `Piutang` (`RECEIVABLES`):** Pemantauan nota Tempo, filter jatuh tempo (`OVERDUE`, `DUE_SOON`, `NOT_DUE_YET`, `PAID`), pencatatan pembayaran cicilan/pelunasan, & audit perubahan tanggal jatuh tempo.
+   - **Tab 3 — `Katalog & Ketersediaan Cepat` (`CATALOG`):** Tabel produk + *toggle* cepat Ready/Habis + tombol **"Import Menu Excel"** (6 kolom wajib termasuk **`Tipe Inventory`** & **`Harga Jual`**, plus opsional **`Nama File Foto`** `.webp < 40 KB` via `/api/images/...`).
+   - **Tab 4 — `Diskon & Promosi` (`DISCOUNTS`):** Form tambah/edit diskon (`Per Menu` / `Per Keranjang`, `Rupiah` / `Persen`, dan rentang periode aktif WIB).
+   - **Tab 5 — `Database Customer` (`CUSTOMERS`):** Menampilkan **2 Tabel Terpisah** (`KONCO` dan `KOMPENI`) dengan kolom `Nama Customer`, `No HP`, dan `Total Expenses (Rp)` diurutkan descending.
+   - **Tab 6 — `Restock & Stok Opname` (`INVENTORY`):** Form `RESTOCK` / `OPNAME_ADJUST`, form & riwayat belanja mendadak (`expenses` termasuk pembatalan hari ini), serta buku besar `inventory_logs`.
+   - **Tab 7 — `Kasir & Absensi` (`CASHIERS`):** Tabel CRUD akun kasir (`Tambah Kasir`, `Edit Username/Password`, `Aktif/Nonaktif`) dan tabel riwayat absensi login & logout kasir.
+   - **Tab 8 — `Profil Owner` (`PROFILE`):** Tampilan & pembaruan mandiri `username`, `name`, dan `password` Owner.

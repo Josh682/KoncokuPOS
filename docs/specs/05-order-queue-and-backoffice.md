@@ -10,23 +10,25 @@
 
 ---
 
-## 2. Pencatatan Belanja / Pengeluaran Mendadak (`POST /api/expenses`)
+## 2. Pencatatan & Pembatalan Belanja Mendadak (`POST /api/expenses` & `POST /api/expenses/:id/void`)
 1. **Aktor & Kasus Penggunaan:**
    - Baik `CASHIER` maupun `OWNER` dapat mencatat pengeluaran operasional darurat di tengah shift (contoh: beli es batu, air galon, gas, plastik kemasan).
 2. **Aturan Buku Besar Pengeluaran (`expenses`):**
-   - Bersifat **Append-Only** dan idempoten (`idempotency_key` UUIDv7).
-   - Menyimpan `description`, `amount` (`INTEGER > 0`), `payment_method` (`'CASH' | 'QRIS' | 'TRANSFER'`), `created_by`, dan `created_at`.
-   - Seluruh catatan `expenses` pada periode laporan dijumlahkan ke dalam komponen **Pengeluaran** pada laporan keuangan dan grafik garis *Owner*.
+   - Bersifat **Append-Only** dan idempoten (`idempotency_key` UUIDv7). Pembatalan hanya mengubah `status = 'VOIDED'` pada catatan di hari WIB yang sama tanpa `DELETE`.
+   - Menyimpan `description`, `amount` (`INTEGER > 0`), `payment_method` (`'CASH' | 'QRIS' | 'TRANSFER'`), `status` (`'ACTIVE' | 'VOIDED'`), `created_by`, dan `created_at`.
+   - Hanya catatan berstatus `'ACTIVE'` pada periode laporan yang dijumlahkan ke dalam komponen **Pengeluaran** pada laporan keuangan dan grafik *Owner*.
 
 ---
 
-## 3. Back-Office Owner: CRUD Kasir & Laporan Absensi Silent
+## 3. Back-Office Owner: CRUD Kasir, Profil Owner, & Laporan Absensi Silent
 1. **CRUD Akun Kasir (`/api/admin/users` — Khusus `OWNER`):**
    - Owner dapat menambah kasir baru (`username`, `password`, `name`), mereset password/mengubah nama, atau menonaktifkan akun.
    - Jika kasir yang dihapus sudah memiliki referensi di `transactions`, `inventory_logs`, atau `attendance_logs`, sistem otomatis melakukan *soft-delete* (`is_active = 0`) agar integritas buku besar historis tetap terjaga.
-2. **Pencatatan & Laporan Absensi Kasir (`attendance_logs`):**
-   - Saat akun dengan `role === 'CASHIER'` berhasil login di `POST /api/auth/login`, server mencatat waktu login (`login_at`) ke tabel `attendance_logs` **tanpa mengirimkan notifikasi/pemberitahuan apa pun di layar kasir**.
-   - Owner dapat memantau riwayat jam masuk kasir di halaman Owner melalui `GET /api/admin/attendance?from=&to=`.
+2. **Profil Owner Mandiri (`GET / PATCH /api/admin/owner/profile`):**
+   - Owner dapat melihat dan memperbarui `username`, `name`, atau `password` miliknya sendiri (perubahan password langsung mencabut token sesi lama lewat `token_version`).
+3. **Pencatatan & Laporan Absensi Kasir (`attendance_logs`):**
+   - Saat akun dengan `role === 'CASHIER'` berhasil login di `POST /api/auth/login`, server mencatat waktu login (`login_at`) dan saat logout di `POST /api/auth/logout` mencatat `logout_at` **tanpa mengirimkan notifikasi/pemberitahuan apa pun di layar kasir**.
+   - Owner dapat memantau riwayat jam masuk/keluar kasir di halaman Owner melalui `GET /api/admin/attendance?from=&to=`.
 
 ---
 
@@ -52,21 +54,17 @@
      2. `SKU` (`sku_snapshot` / `'CUSTOM'`)
      3. `Nama Item` (`product_name_snapshot`)
      4. `Jumlah Penjualan (Qty)` (`qty`)
-     5. `Jumlah Penjualan (Rp)` (`subtotal` bersih baris item setelah diskon)
+     5. `Jumlah Penjualan (Rp)` (`sales_amount`: `subtotal` bersih baris item dengan alokasi proporsional diskon keranjang `CART` sehingga total baris Excel konsisten dengan omzet bersih)
      6. `Jumlah HPP` ($\text{round}(\text{qty} \times \text{cost\_price\_snapshot})$)
-     7. `Net Margin` ($\text{subtotal} - \text{Jumlah HPP}$)
+     7. `Net Margin` ($\text{sales\_amount} - \text{Jumlah HPP}$)
      8. `Nama Pelanggan` (`customer_name_snapshot || '-'`)
      9. `Membership Type` (`customer_membership_snapshot || '-'`)
      10. `Transaction ID` (`invoice_number`)
 2. **Diagram Analitik Terpadu (`GET /api/admin/reports/analytics`):**
-   - **Filter Global Reaktif:** Pilihan `period` (**`'WEEKLY'` [Default]**, `'MONTHLY'`, `'YEARLY'`), `category` (**`'ALL'` [Default]** / Kategori), dan `productId` (**`'ALL'` [Default]** / Item). Saat salah satu filter diubah, kedua diagram langsung diperbarui serentak:
-     - **Sumbu Grafik & Granularitas Waktu:** Sumbu Y menunjukkan **nominal (Rp)**, sedangkan sumbu X menunjukkan **rentang waktu sesuai filter** (**`WEEKLY`**: 1 titik/batang = **1 hari** selama 7 hari; **`MONTHLY`**: 1 titik/batang = **1 minggu** selama 4 minggu terakhir; **`YEARLY`**: 1 titik/batang = **1 bulan** selama 12 bulan terakhir).
-     - **Pie Chart (Penjualan per Item):** Menampilkan distribusi penjualan per item (`sales_amount` dalam Rp, `total_qty`, dan persentase) berdasarkan filter aktif.
-     - **Line Chart (Grafik Garis Waktu):** Menampilkan 3 kurva/seri berdasar nominal (Rp) per bucket waktu:
-       $$\text{Omzet}_t = \sum \text{penjualan bersih}_t$$
-       $$\text{Pengeluaran}_t = \sum \text{HPP terjual}_t + \sum \text{expenses}_t$$
-       $$\text{Net Margin}_t = \text{Omzet}_t - \text{Pengeluaran}_t$$
-       *(Catatan: Saat filter `category` atau `productId` spesifik dipilih, komponen `expenses` umum dapat disesuaikan atau ditampilkan proporsional/HPP item agar kurva tetap akurat).*
+   - **Filter Global Reaktif:** Pilihan `from` / `to` (preset `WEEKLY` 7 hari, `MONTHLY` 28 hari, `YEARLY` 12 bulan, atau rentang kustom WIB), `category` (`'ALL'` / Kategori), `product_id` (`'ALL'` / Item), dan cross-filter `payment_method`.
+   - **Sumbu Grafik & Granularitas Waktu (WIB + Penyelarasan Bucket Panjang):** Sumbu Y menunjukkan **nominal (Rp)**, sedangkan sumbu X menyesuaikan panjang rentang (`WEEKLY` harian dengan penggabungan otomatis $> 90\text{ hari}$; `MONTHLY` mingguan; `YEARLY` bulanan).
+   - **Pie Chart (Penjualan per Item & Beban Pengeluaran):** Menampilkan distribusi penjualan per item serta pie pengeluaran (`expenses_pie_chart`, dikosongkan menjadi `[]` ketika filter kategori/item produk aktif agar biaya umum tidak tercampur dengan margin spesifik item).
+   - **Line Chart (Grafik Garis Waktu):** Menampilkan 3 kurva waktu (`omzet`, `expenses`, `net_margin`) yang totalnya konsisten dengan ringkasan periode.
 
 ---
 
@@ -75,3 +73,8 @@
   1. **Tabel Pelanggan `KONCO` (Perseorangan)**
   2. **Tabel Pelanggan `KOMPENI` (Owner Toko Kopi Lain / B2B)**
 - Setiap tabel menampilkan kolom: **`Nama Customer`** (`name`), **`No HP`** (`phone`), dan **`Total Expenses (Rp)`** (`total_spent`), diurutkan dari nilai `total_spent` tertinggi ke terendah (`ORDER BY total_spent DESC`).
+
+---
+
+## 7. Daftar Piutang Tempo & Penagihan (`/receivables` & Tab Piutang Owner)
+- Kasir (`/receivables`) maupun Owner (Tab **`Piutang`** di `/owner`) dapat memantau seluruh nota penjualan **`TEMPO`**, memfilter status (`ALL`, `NOT_DUE_YET`, `DUE_SOON`, `OVERDUE`, `PAID`), mencatat pembayaran cicilan/pelunasan (`POST /api/receivables/:id/payments`), serta mengubah tanggal jatuh tempo dengan alasan tercatat (`PATCH /api/receivables/:id/due-date`).
