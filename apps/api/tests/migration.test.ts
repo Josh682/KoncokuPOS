@@ -58,6 +58,7 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
       'expenses',
       'inventory_logs',
       'invoice_counters',
+      'owner_password_otp_requests',
       'product_images',
       'products',
       'receivable_payments',
@@ -218,6 +219,7 @@ describe('D1 SQLite Database Migrations & Constraints Integrity', () => {
         '0007_production_hardening.sql',
         '0008_auth_token_version.sql',
         '0009_product_images.sql',
+        '0010_owner_password_otp.sql',
       ]);
 
       // Running a second time is idempotent no-op

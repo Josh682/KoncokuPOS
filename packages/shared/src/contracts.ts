@@ -146,16 +146,45 @@ export const AdminUpdateUserSchema = z
     { message: 'Minimal satu field wajib diisi untuk pembaruan akun kasir' }
   );
 
+export const OwnerPasswordOtpResponseSchema = z.object({
+  otpRequestId: z.string(),
+  expiresAt: z.number().int(),
+});
+
 export const AdminUpdateOwnerProfileSchema = z
   .object({
     username: UsernameSchema.optional(),
     password: LoginPasswordSchema.optional(),
     name: z.string().trim().min(1, 'Nama owner wajib diisi').max(100).optional(),
+    otp_request_id: z.string().trim().min(1, 'ID permohonan OTP wajib diisi').optional(),
+    otp_code: z.string().trim().regex(/^\d{6}$/, 'Kode OTP harus 6 digit angka').optional(),
   })
-  .refine(
-    (data) => Object.values(data).some((v) => v !== undefined),
-    { message: 'Minimal satu field wajib diisi untuk pembaruan profil owner' }
-  );
+  .superRefine((data, ctx) => {
+    const hasProfileField =
+      data.username !== undefined || data.password !== undefined || data.name !== undefined;
+    if (!hasProfileField) {
+      ctx.addIssue({
+        code: z.ZodIssueCode.custom,
+        message: 'Minimal satu field wajib diisi untuk pembaruan profil owner',
+      });
+    }
+    if (data.password !== undefined) {
+      if (!data.otp_request_id) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Permohonan OTP Telegram wajib dilakukan untuk mengganti password owner',
+          path: ['otp_request_id'],
+        });
+      }
+      if (!data.otp_code) {
+        ctx.addIssue({
+          code: z.ZodIssueCode.custom,
+          message: 'Kode OTP 6 digit dari Telegram wajib diisi untuk mengganti password owner',
+          path: ['otp_code'],
+        });
+      }
+    }
+  });
 
 export const AttendanceQuerySchema = z.object({
   from: z.coerce.number().int().optional(),
@@ -648,6 +677,7 @@ export type LoginResponse = z.infer<typeof LoginResponseSchema>;
 export type AdminCreateUserInput = z.infer<typeof AdminCreateUserSchema>;
 export type AdminUpdateUserInput = z.infer<typeof AdminUpdateUserSchema>;
 export type AdminUpdateOwnerProfileInput = z.infer<typeof AdminUpdateOwnerProfileSchema>;
+export type OwnerPasswordOtpResponse = z.infer<typeof OwnerPasswordOtpResponseSchema>;
 export type AttendanceQuery = z.infer<typeof AttendanceQuerySchema>;
 export type CatalogSyncQuery = z.infer<typeof CatalogSyncQuerySchema>;
 export type CatalogSyncResponse = z.infer<typeof CatalogSyncResponseSchema>;

@@ -286,6 +286,17 @@ export interface VoidRequestEntity {
   created_at: number;
 }
 
+export interface OwnerPasswordOtpRequestEntity {
+  id: string; // UUIDv7
+  user_id: string;
+  otp_hash: string;
+  otp_attempts: number;
+  status: VoidRequestStatus;
+  expires_at: number;
+  resolved_at: number | null;
+  created_at: number;
+}
+
 export interface InventoryLogEntity {
   id: string; // UUIDv7
   product_id: string;

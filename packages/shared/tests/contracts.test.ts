@@ -14,6 +14,8 @@ import {
   LoginRequestSchema,
   AdminCreateUserSchema,
   AdminUpdateUserSchema,
+  AdminUpdateOwnerProfileSchema,
+  OwnerPasswordOtpResponseSchema,
   QrisReferenceSchema,
   CustomCartItemInputSchema,
   AdminDiscountSchema,
@@ -560,6 +562,45 @@ describe('Shared Zod Contracts & Invariants', () => {
         items: [{ product_id: generateUUIDv7(), qty: 1 }],
       });
       expect(zeroDp.down_payment_amount).toBe(0);
+    });
+  });
+
+  describe('Owner Profile & 6-Digit Telegram OTP Update Contract', () => {
+    it('allows updating name/username without OTP while strictly requiring 6-digit OTP when changing password', () => {
+      const metadataOnly = AdminUpdateOwnerProfileSchema.parse({
+        username: 'owner.baru',
+        name: 'Owner Baru',
+      });
+      expect(metadataOnly.username).toBe('owner.baru');
+      expect(metadataOnly.password).toBeUndefined();
+
+      expect(() =>
+        AdminUpdateOwnerProfileSchema.parse({
+          password: 'newpassword123',
+        })
+      ).toThrow(/OTP/i);
+
+      expect(() =>
+        AdminUpdateOwnerProfileSchema.parse({
+          password: 'newpassword123',
+          otp_request_id: generateUUIDv7(),
+          otp_code: '12AB56',
+        })
+      ).toThrow(/6 digit/i);
+
+      const withValidOtp = AdminUpdateOwnerProfileSchema.parse({
+        username: 'owner.baru',
+        password: 'newpassword123',
+        otp_request_id: generateUUIDv7(),
+        otp_code: '482910',
+      });
+      expect(withValidOtp.otp_code).toBe('482910');
+
+      const otpResp = OwnerPasswordOtpResponseSchema.parse({
+        otpRequestId: generateUUIDv7(),
+        expiresAt: Date.now() + 300_000,
+      });
+      expect(otpResp.otpRequestId).toBeTruthy();
     });
   });
 });
