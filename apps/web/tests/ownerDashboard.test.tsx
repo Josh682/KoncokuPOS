@@ -24,6 +24,7 @@ import {
   CashierModal,
 } from '../src/components/owner/CashiersAttendanceTab';
 import { OwnerProfileTab } from '../src/components/owner/OwnerProfileTab';
+import { OwnerPasswordOtpModal } from '../src/components/owner/OwnerPasswordOtpModal';
 import { InventoryExpensesSection } from '../src/components/owner/InventoryExpensesSection';
 import { RawExportPanel } from '../src/components/owner/RawExportPanel';
 import { App } from '../src/App';
@@ -599,6 +600,43 @@ describe('Stage 5 — Owner Dashboard & Back-Office Page Component Tests', () =>
     expect(profileHtml).toContain('data-testid="owner-profile-username-input"');
     expect(profileHtml).toContain('data-testid="owner-profile-password-input"');
     expect(profileHtml).toContain('data-testid="owner-profile-save-button"');
+    expect(profileHtml).toContain('Telegram Owner');
     expect(profileHtml).not.toContain('data-testid="add-owner-button"');
+
+    const otpModalHtml = renderToStaticMarkup(
+      <OwnerPasswordOtpModal
+        isOpen={true}
+        otpRequestId="otp-req-1"
+        expiresAt={Date.now() + 290_000}
+        isSubmitting={false}
+        isResending={false}
+        error={null}
+        onClose={() => undefined}
+        onResendOtp={() => undefined}
+        onVerifyAndSave={() => undefined}
+      />
+    );
+    expect(otpModalHtml).toContain('data-testid="owner-password-otp-modal"');
+    expect(otpModalHtml).toContain('data-testid="owner-password-otp-countdown"');
+    expect(otpModalHtml).toContain('data-testid="owner-password-otp-input"');
+    expect(otpModalHtml).toContain('maxLength="6"');
+    expect(otpModalHtml).toContain('data-testid="owner-password-verify-otp-button"');
+    expect(otpModalHtml).toContain('data-testid="owner-password-resend-otp-button"');
+
+    const expiredModalHtml = renderToStaticMarkup(
+      <OwnerPasswordOtpModal
+        isOpen={true}
+        otpRequestId="otp-req-expired"
+        expiresAt={Date.now() - 1000}
+        isSubmitting={false}
+        isResending={false}
+        error="Kode OTP kedaluwarsa"
+        onClose={() => undefined}
+        onResendOtp={() => undefined}
+        onVerifyAndSave={() => undefined}
+      />
+    );
+    expect(expiredModalHtml).toContain('data-testid="owner-password-otp-expired-alert"');
+    expect(expiredModalHtml).toContain('data-testid="owner-password-otp-error"');
   });
 });

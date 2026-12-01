@@ -629,5 +629,52 @@ describe('Stage 3 — PosRepository & Zero-Latency Dexie Operations', () => {
         expect.objectContaining({ signal: controller.signal })
       );
     });
+
+    it('requests 6-digit Telegram OTP before updating owner password via /admin/owner/profile', async () => {
+      repo.setAuthToken('owner-jwt-1');
+      repo.setCurrentUser({
+        id: '01931000-0000-7000-8000-000000000001',
+        username: 'owner',
+        name: 'Owner',
+        role: 'OWNER',
+      });
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 201,
+        json: async () => ({ otpRequestId: 'otp-req-1', expiresAt: 1999999999999 }),
+      });
+
+      const otpSession = await repo.requestOwnerPasswordOtp();
+      expect(otpSession.otpRequestId).toBe('otp-req-1');
+      expect(mockFetch).toHaveBeenCalledWith(
+        'https://pos.test.local/api/admin/owner/profile/password-otp',
+        expect.objectContaining({ method: 'POST' })
+      );
+
+      mockFetch.mockResolvedValueOnce({
+        ok: true,
+        status: 200,
+        json: async () => ({
+          profile: {
+            id: '01931000-0000-7000-8000-000000000001',
+            username: 'owner',
+            name: 'Owner',
+            role: 'OWNER',
+            is_active: 1,
+            created_at: 1700000000000,
+          },
+          token: 'owner-jwt-refreshed',
+        }),
+      });
+
+      await repo.updateOwnerProfile({
+        password: 'newpassword123',
+        otp_request_id: 'otp-req-1',
+        otp_code: '482910',
+      });
+
+      expect(repo.getAuthToken()).toBe('owner-jwt-refreshed');
+    });
   });
 });

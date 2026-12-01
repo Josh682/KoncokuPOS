@@ -1,16 +1,30 @@
 import React, { useState, useEffect, useCallback, useRef } from 'react';
-import type { PublicUser } from '@koncoku/shared';
+import type { OwnerPasswordOtpResponse, PublicUser } from '@koncoku/shared';
 import { CheckIcon, RefreshIcon } from '../common/Icons';
-import { posRepository } from '../../services/posRepository';
+import { posRepository, type IPosRepository } from '../../services/posRepository';
 import { useAuthStore } from '../../stores/authStore';
 import { isAbortError } from '../../utils/async';
 import { formatWibTimestamp } from '../../utils/format';
+import { OwnerPasswordOtpModal } from './OwnerPasswordOtpModal';
 
 interface OwnerProfileTabProps {
   initialProfile?: PublicUser | null;
+  repository?: Pick<
+    IPosRepository,
+    'getOwnerProfile' | 'requestOwnerPasswordOtp' | 'updateOwnerProfile'
+  >;
 }
 
-export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile = null }) => {
+interface PendingPasswordUpdate {
+  username?: string;
+  name?: string;
+  password: string;
+}
+
+export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({
+  initialProfile = null,
+  repository = posRepository,
+}) => {
   const [profile, setProfile] = useState<PublicUser | null>(initialProfile);
   const [loading, setLoading] = useState(initialProfile === null);
   const [error, setError] = useState<string | null>(null);
@@ -21,6 +35,14 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
   const [password, setPassword] = useState('');
   const [saving, setSaving] = useState(false);
 
+  // Telegram 6-digit OTP security gate state for password changes
+  const [pendingOtpRequest, setPendingOtpRequest] = useState<OwnerPasswordOtpResponse | null>(null);
+  const [pendingUpdate, setPendingUpdate] = useState<PendingPasswordUpdate | null>(null);
+  const [otpError, setOtpError] = useState<string | null>(null);
+  const [isOtpLockedOut, setIsOtpLockedOut] = useState(false);
+  const [isResendingOtp, setIsResendingOtp] = useState(false);
+  const [isVerifyingOtp, setIsVerifyingOtp] = useState(false);
+
   const isMountedRef = useRef(true);
   useEffect(() => {
     isMountedRef.current = true;
@@ -29,25 +51,28 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
     };
   }, []);
 
-  const loadProfile = useCallback(async (signal?: AbortSignal) => {
-    setLoading(true);
-    setError(null);
-    try {
-      const data = await posRepository.getOwnerProfile(signal);
-      if (!isMountedRef.current || signal?.aborted) return;
-      setProfile(data);
-      setUsername(data.username);
-      setName(data.name);
-      setPassword('');
-    } catch (err: unknown) {
-      if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
-      setError((err as Error)?.message || 'Gagal memuat profil owner');
-    } finally {
-      if (isMountedRef.current && !signal?.aborted) {
-        setLoading(false);
+  const loadProfile = useCallback(
+    async (signal?: AbortSignal) => {
+      setLoading(true);
+      setError(null);
+      try {
+        const data = await repository.getOwnerProfile(signal);
+        if (!isMountedRef.current || signal?.aborted) return;
+        setProfile(data);
+        setUsername(data.username);
+        setName(data.name);
+        setPassword('');
+      } catch (err: unknown) {
+        if (!isMountedRef.current || signal?.aborted || isAbortError(err)) return;
+        setError((err as Error)?.message || 'Gagal memuat profil owner');
+      } finally {
+        if (isMountedRef.current && !signal?.aborted) {
+          setLoading(false);
+        }
       }
-    }
-  }, []);
+    },
+    [repository]
+  );
 
   useEffect(() => {
     if (initialProfile) return;
@@ -62,26 +87,41 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
     return () => clearTimeout(t);
   }, [toast]);
 
+  const applyProfileSuccess = (updated: PublicUser, successMsg: string) => {
+    setProfile(updated);
+    setUsername(updated.username);
+    setName(updated.name);
+    setPassword('');
+    useAuthStore.setState((s) => ({
+      user: s.user
+        ? { ...s.user, username: updated.username, name: updated.name }
+        : s.user,
+    }));
+    setToast(successMsg);
+  };
+
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!profile || saving) return;
 
     const trimmedUsername = username.trim().toLowerCase();
     const trimmedName = name.trim();
-    const payload: { username?: string; name?: string; password?: string } = {};
+    const basePayload: { username?: string; name?: string } = {};
 
     if (trimmedUsername && trimmedUsername !== profile.username) {
-      payload.username = trimmedUsername;
+      basePayload.username = trimmedUsername;
     }
     if (trimmedName && trimmedName !== profile.name) {
-      payload.name = trimmedName;
-    }
-    if (password) {
-      payload.password = password;
+      basePayload.name = trimmedName;
     }
 
-    if (Object.keys(payload).length === 0) {
+    if (!password && Object.keys(basePayload).length === 0) {
       setToast('Tidak ada perubahan untuk disimpan.');
+      return;
+    }
+
+    if (password && password.length < 4) {
+      setError('Password minimal 4 karakter');
       return;
     }
 
@@ -89,21 +129,77 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
     setError(null);
 
     try {
-      const updated = await posRepository.updateOwnerProfile(payload);
-      setProfile(updated);
-      setUsername(updated.username);
-      setName(updated.name);
-      setPassword('');
-      useAuthStore.setState((s) => ({
-        user: s.user
-          ? { ...s.user, username: updated.username, name: updated.name }
-          : s.user,
-      }));
-      setToast('Profil Owner berhasil diperbarui.');
+      if (password) {
+        const otpSession = await repository.requestOwnerPasswordOtp();
+        if (!isMountedRef.current) return;
+        setPendingUpdate({ ...basePayload, password });
+        setPendingOtpRequest(otpSession);
+        setOtpError(null);
+        setIsOtpLockedOut(false);
+      } else {
+        const updated = await repository.updateOwnerProfile(basePayload);
+        if (!isMountedRef.current) return;
+        applyProfileSuccess(updated, 'Profil Owner berhasil diperbarui.');
+      }
     } catch (err: unknown) {
+      if (!isMountedRef.current) return;
       setError((err as Error)?.message || 'Gagal memperbarui profil owner');
     } finally {
-      setSaving(false);
+      if (isMountedRef.current) {
+        setSaving(false);
+      }
+    }
+  };
+
+  const handleResendOtp = async () => {
+    if (isResendingOtp || isVerifyingOtp) return;
+    setIsResendingOtp(true);
+    setOtpError(null);
+    try {
+      const otpSession = await repository.requestOwnerPasswordOtp();
+      if (!isMountedRef.current) return;
+      setPendingOtpRequest(otpSession);
+      setIsOtpLockedOut(false);
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      setOtpError((err as Error)?.message || 'Gagal mengirim ulang kode OTP ke Telegram');
+    } finally {
+      if (isMountedRef.current) {
+        setIsResendingOtp(false);
+      }
+    }
+  };
+
+  const handleVerifyAndSave = async (otpCode: string) => {
+    if (!pendingOtpRequest || !pendingUpdate || isVerifyingOtp) return;
+    setIsVerifyingOtp(true);
+    setOtpError(null);
+    try {
+      const updated = await repository.updateOwnerProfile({
+        ...pendingUpdate,
+        otp_request_id: pendingOtpRequest.otpRequestId,
+        otp_code: otpCode,
+      });
+      if (!isMountedRef.current) return;
+      setPendingOtpRequest(null);
+      setPendingUpdate(null);
+      setIsOtpLockedOut(false);
+      applyProfileSuccess(updated, 'Profil & Password Owner berhasil diperbarui.');
+    } catch (err: unknown) {
+      if (!isMountedRef.current) return;
+      const msg = (err as Error)?.message || 'Kode OTP tidak sesuai';
+      setOtpError(msg);
+      if (
+        msg.toLowerCase().includes('terlalu banyak percobaan') ||
+        msg.toLowerCase().includes('kedaluwarsa') ||
+        msg.toLowerCase().includes('sudah pernah digunakan')
+      ) {
+        setIsOtpLockedOut(true);
+      }
+    } finally {
+      if (isMountedRef.current) {
+        setIsVerifyingOtp(false);
+      }
     }
   };
 
@@ -159,15 +255,11 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
             {/* Read-only Metadata */}
             <div className="grid grid-cols-2 gap-3 rounded-xl border border-stone-200 bg-[#FAF8F4] p-4 text-xs">
               <div>
-                <div className="text-xs font-medium text-stone-500">
-                  Role Akun
-                </div>
+                <div className="text-xs font-medium text-stone-500">Role Akun</div>
                 <div className="mt-1 font-mono font-semibold text-stone-900">{profile.role}</div>
               </div>
               <div>
-                <div className="text-xs font-medium text-stone-500">
-                  Terdaftar Sejak
-                </div>
+                <div className="text-xs font-medium text-stone-500">Terdaftar Sejak</div>
                 <div className="mt-1 font-mono font-medium text-stone-900">
                   {formatWibTimestamp(profile.created_at)}
                 </div>
@@ -230,6 +322,9 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
                 placeholder="Kosongkan jika tidak ingin mengganti password"
                 className="h-10 w-full rounded-lg border border-stone-300 bg-white px-3 text-sm text-stone-900 placeholder:text-stone-400"
               />
+              <p className="mt-1.5 text-[11px] text-amber-800">
+                Keamanan ekstra: Mengganti password akan mengirim kode OTP 6 digit ke Telegram Owner untuk verifikasi.
+              </p>
             </div>
 
             <div className="flex justify-end border-t border-stone-200/80 pt-4">
@@ -239,12 +334,38 @@ export const OwnerProfileTab: React.FC<OwnerProfileTabProps> = ({ initialProfile
                 disabled={saving}
                 className="h-10 rounded-lg bg-[#0d4715] px-5 text-xs font-medium text-white shadow-xs hover:bg-[#0a3810] active:scale-[0.98] transition-[background-color,transform] duration-150 ease-unslop disabled:opacity-50"
               >
-                {saving ? 'Menyimpan...' : 'Simpan Perubahan'}
+                {saving
+                  ? password
+                    ? 'Mengirim OTP Telegram...'
+                    : 'Menyimpan...'
+                  : password
+                    ? 'Kirim OTP & Simpan Perubahan'
+                    : 'Simpan Perubahan'}
               </button>
             </div>
           </form>
         ) : null}
       </div>
+
+      {pendingOtpRequest && (
+        <OwnerPasswordOtpModal
+          isOpen={true}
+          otpRequestId={pendingOtpRequest.otpRequestId}
+          expiresAt={pendingOtpRequest.expiresAt}
+          isSubmitting={isVerifyingOtp}
+          isResending={isResendingOtp}
+          error={otpError}
+          isLockedOut={isOtpLockedOut}
+          onClose={() => {
+            setPendingOtpRequest(null);
+            setPendingUpdate(null);
+            setOtpError(null);
+            setIsOtpLockedOut(false);
+          }}
+          onResendOtp={() => void handleResendOtp()}
+          onVerifyAndSave={(code) => void handleVerifyAndSave(code)}
+        />
+      )}
     </div>
   );
 };

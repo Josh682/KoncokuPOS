@@ -34,6 +34,7 @@ import {
   type AdminCreateUserInput,
   type AdminUpdateUserInput,
   type AdminUpdateOwnerProfileInput,
+  type OwnerPasswordOtpResponse,
   type AttendanceLogEntity,
   type AdminBulkImportProductItem,
   type AdminCustomersByMembershipResponse,
@@ -184,6 +185,7 @@ export interface IPosRepository {
   updateCashierUser(id: string, input: AdminUpdateUserInput): Promise<PublicUser>;
   deleteCashierUser(id: string): Promise<DeleteUserResult>;
   getOwnerProfile(signal?: AbortSignal): Promise<PublicUser>;
+  requestOwnerPasswordOtp(): Promise<OwnerPasswordOtpResponse>;
   updateOwnerProfile(input: AdminUpdateOwnerProfileInput): Promise<PublicUser>;
   getAttendanceLogs(
     params?: {
@@ -1199,6 +1201,17 @@ export class PosRepository implements IPosRepository {
       'Gagal memuat profil owner'
     );
     return data.profile;
+  }
+
+  async requestOwnerPasswordOtp(): Promise<OwnerPasswordOtpResponse> {
+    return this.requestJson<OwnerPasswordOtpResponse>(
+      '/admin/owner/profile/password-otp',
+      {
+        method: 'POST',
+        body: JSON.stringify({}),
+      },
+      'Gagal mengirim kode OTP ke Telegram Owner'
+    );
   }
 
   async updateOwnerProfile(input: AdminUpdateOwnerProfileInput): Promise<PublicUser> {
