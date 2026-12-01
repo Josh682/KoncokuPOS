@@ -24,7 +24,7 @@ describe('Stage 7 — LoginModal Component Tests', () => {
     expect(html).toContain('Username');
     expect(html).toContain('Password');
     expect(html).toContain('>Masuk<');
-    expect(html).toContain('Kasir atau Owner');
+    expect(html).not.toContain('Masuk menggunakan Username');
     expect(html).toContain('bg-gradient-to-br');
     expect(html).toContain('from-[#0d4715]');
     expect(html).toContain('via-[#F6F1E7]');

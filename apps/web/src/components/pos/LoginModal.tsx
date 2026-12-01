@@ -66,9 +66,6 @@ export const LoginModal: React.FC<LoginModalProps> = ({ initialIsAuthenticated }
         {/* Brand Header */}
         <div className="text-center">
           <BrandLogo className="mx-auto h-11 w-auto object-contain" />
-          <p className="mt-3 text-xs text-stone-600 text-balance">
-            Masuk menggunakan Username &amp; Password Kasir atau Owner
-          </p>
         </div>
 
         <form onSubmit={handleSubmit} className="mt-6 space-y-4">
